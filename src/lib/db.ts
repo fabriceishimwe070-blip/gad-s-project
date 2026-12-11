@@ -1,0 +1,475 @@
+/**
+ * GAD'S PROJECT - server data layer.
+ * Prisma client, theme, storage, notifications, activity logs and the
+ * email-verified personalized recommendation engine.
+ *
+ * This file is server-only. Never import it from a client component.
+ */
+import { PrismaClient, Prisma, NotificationType } from "@prisma/client";
+import { put } from "@vercel/blob";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+
+export const prisma =
+  globalForPrisma.prisma ??
+  new PrismaClient({
+    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+  });
+
+if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
+
+/* ----------------------------------------------------------------------------
+ * Theme
+ * ------------------------------------------------------------------------- */
+
+export type ThemeConfig = {
+  mode: "dark" | "light";
+  bg: string;
+  sidebarBg: string;
+  cardBg: string;
+  inputBg: string;
+  border: string;
+  text: string;
+  muted: string;
+  heading: string;
+  link: string;
+  accent: string;
+  buttonBg: string;
+  buttonText: string;
+  glowColor: string;
+  glowIntensity: number;
+  radius: number;
+  fontHeading: string;
+  fontBody: string;
+  trailEnabled: boolean;
+  trailColor: string;
+  trailLength: number;
+  trailSpeed: number;
+  trailOpacity: number;
+  marqueeEnabled: boolean;
+  marqueeText: string;
+  marqueeImage: string;
+  marqueeDirection: "left" | "right";
+  marqueeSpeed: number;
+  marqueeBg: string;
+  marqueeTextColor: string;
+};
+
+export const DEFAULT_THEME: ThemeConfig = {
+  mode: "dark",
+  bg: "#000000",
+  sidebarBg: "#080808",
+  cardBg: "#111111",
+  inputBg: "#0b0b0b",
+  border: "#2a2a2a",
+  text: "#ffffff",
+  muted: "#a1a1aa",
+  heading: "#ffffff",
+  link: "#f4f4f5",
+  accent: "#22d3ee",
+  buttonBg: "#111111",
+  buttonText: "#ffffff",
+  glowColor: "#22d3ee",
+  glowIntensity: 0.55,
+  radius: 14,
+  fontHeading: "'Helvetica Neue', Arial, sans-serif",
+  fontBody: "'Inter', 'Segoe UI', Arial, sans-serif",
+  trailEnabled: true,
+  trailColor: "#22d3ee",
+  trailLength: 18,
+  trailSpeed: 0.18,
+  trailOpacity: 0.55,
+  marqueeEnabled: true,
+  marqueeText: "GAD'S PROJECT — Stories, documentaries, photography and sound.",
+  marqueeImage: "",
+  marqueeDirection: "left",
+  marqueeSpeed: 28,
+  marqueeBg: "#050505",
+  marqueeTextColor: "#d4d4d8",
+};
+
+const COLOR_RE = /^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%]+\))$/;
+const FONT_RE = /^[a-zA-Z0-9\s,'"\-]+$/;
+
+function color(value: unknown, fallback: string): string {
+  return typeof value === "string" && COLOR_RE.test(value.trim()) ? value.trim() : fallback;
+}
+function text(value: unknown, fallback: string, max = 400): string {
+  return typeof value === "string" ? value.slice(0, max) : fallback;
+}
+function font(value: unknown, fallback: string): string {
+  return typeof value === "string" && FONT_RE.test(value) && value.length <= 120 ? value : fallback;
+}
+function bool(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+function num(value: unknown, fallback: number, min: number, max: number): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+export function normalizeTheme(input: unknown): ThemeConfig {
+  const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const d = DEFAULT_THEME;
+  return {
+    mode: raw.mode === "light" ? "light" : "dark",
+    bg: color(raw.bg, d.bg),
+    sidebarBg: color(raw.sidebarBg, d.sidebarBg),
+    cardBg: color(raw.cardBg, d.cardBg),
+    inputBg: color(raw.inputBg, d.inputBg),
+    border: color(raw.border, d.border),
+    text: color(raw.text, d.text),
+    muted: color(raw.muted, d.muted),
+    heading: color(raw.heading, d.heading),
+    link: color(raw.link, d.link),
+    accent: color(raw.accent, d.accent),
+    buttonBg: color(raw.buttonBg, d.buttonBg),
+    buttonText: color(raw.buttonText, d.buttonText),
+    glowColor: color(raw.glowColor, d.glowColor),
+    glowIntensity: num(raw.glowIntensity, d.glowIntensity, 0, 1),
+    radius: num(raw.radius, d.radius, 0, 32),
+    fontHeading: font(raw.fontHeading, d.fontHeading),
+    fontBody: font(raw.fontBody, d.fontBody),
+    trailEnabled: bool(raw.trailEnabled, d.trailEnabled),
+    trailColor: color(raw.trailColor, d.trailColor),
+    trailLength: num(raw.trailLength, d.trailLength, 4, 60),
+    trailSpeed: num(raw.trailSpeed, d.trailSpeed, 0.02, 1),
+    trailOpacity: num(raw.trailOpacity, d.trailOpacity, 0.05, 1),
+    marqueeEnabled: bool(raw.marqueeEnabled, d.marqueeEnabled),
+    marqueeText: text(raw.marqueeText, d.marqueeText, 240),
+    marqueeImage: text(raw.marqueeImage, d.marqueeImage, 800),
+    marqueeDirection: raw.marqueeDirection === "right" ? "right" : "left",
+    marqueeSpeed: num(raw.marqueeSpeed, d.marqueeSpeed, 6, 120),
+    marqueeBg: color(raw.marqueeBg, d.marqueeBg),
+    marqueeTextColor: color(raw.marqueeTextColor, d.marqueeTextColor),
+  };
+}
+
+export async function getTheme(): Promise<ThemeConfig> {
+  try {
+    const row = await prisma.theme.findUnique({ where: { id: "default" } });
+    return normalizeTheme(row?.config);
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
+export async function saveTheme(config: unknown): Promise<ThemeConfig> {
+  const value = normalizeTheme(config);
+  await prisma.theme.upsert({
+    where: { id: "default" },
+    update: { config: value },
+    create: { id: "default", config: value },
+  });
+  return value;
+}
+
+/* ----------------------------------------------------------------------------
+ * Storage (object storage on Vercel, local disk in development)
+ * ------------------------------------------------------------------------- */
+
+export function storageMode(): "blob" | "local" {
+  return process.env.BLOB_READ_WRITE_TOKEN ? "blob" : "local";
+}
+
+const MIME_GROUPS: Record<string, RegExp[]> = {
+  video: [/^video\//],
+  image: [/^image\//],
+  audio: [/^audio\//],
+  document: [/^application\/pdf$/, /^image\//],
+};
+
+export function validateFile(file: File, kind: keyof typeof MIME_GROUPS): string | null {
+  if (!file || file.size === 0) return "No file selected.";
+  const limitMb = Number(process.env.MAX_UPLOAD_MB || 4);
+  if (storageMode() === "local" && file.size > limitMb * 1024 * 1024) {
+    return `This local upload endpoint accepts up to ${limitMb} MB. Configure BLOB_READ_WRITE_TOKEN for large resumable uploads.`;
+  }
+  const patterns = MIME_GROUPS[kind] || [];
+  if (!patterns.some((re) => re.test(file.type))) {
+    return `Unsupported file type: ${file.type || "unknown"}.`;
+  }
+  return null;
+}
+
+function safeName(name: string): string {
+  const base = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, "-").slice(-80);
+  return base || "file";
+}
+
+export async function saveUpload(file: File, kind: keyof typeof MIME_GROUPS): Promise<{ url: string; key: string }> {
+  const invalid = validateFile(file, kind);
+  if (invalid) throw new Error(invalid);
+
+  const folder = kind === "document" ? "documents" : `${kind}s`;
+  const key = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName(file.name)}`;
+
+  if (storageMode() === "blob") {
+    const blob = await put(key, file, {
+      access: "public",
+      token: process.env.BLOB_READ_WRITE_TOKEN,
+      addRandomSuffix: true,
+      contentType: file.type || undefined,
+    });
+    return { url: blob.url, key: blob.pathname };
+  }
+
+  const dir = path.join(process.cwd(), "public", "uploads", folder);
+  await fs.mkdir(dir, { recursive: true });
+  const filename = path.basename(key);
+  await fs.writeFile(path.join(dir, filename), Buffer.from(await file.arrayBuffer()));
+  return { url: `/uploads/${folder}/${filename}`, key };
+}
+
+/* ----------------------------------------------------------------------------
+ * Notifications + activity
+ * ------------------------------------------------------------------------- */
+
+export async function notifyOwner(type: NotificationType | keyof typeof NotificationType, title: string, body: string, link?: string) {
+  return prisma.notification.create({ data: { type: type as never, title, body, link } });
+}
+
+export async function logActivity(action: string, detail?: string, actor?: { id?: string | null; email?: string | null }) {
+  return prisma.activityLog.create({
+    data: { action, detail: detail?.slice(0, 1000), actorId: actor?.id || null, actorEmail: actor?.email || null },
+  });
+}
+
+/* ----------------------------------------------------------------------------
+ * Recommendation engine (real, database-backed, per viewer)
+ * Signals: explicit likes > chosen interests > audio selections > views/search.
+ * It never invents productions.
+ * ------------------------------------------------------------------------- */
+
+export const CARD_SELECT = {
+  id: true,
+  slug: true,
+  type: true,
+  title: true,
+  description: true,
+  category: true,
+  thumbnailUrl: true,
+  mediaUrl: true,
+  duration: true,
+  publishedAt: true,
+  viewCount: true,
+  likeCount: true,
+  commentCount: true,
+  featured: true,
+  docLength: true,
+  downloadAllowed: true,
+  inMusicLibrary: true,
+  isDefaultTrack: true,
+  collection: true,
+} satisfies Prisma.ProductionSelect;
+
+export type ProductionCard = Prisma.ProductionGetPayload<{ select: typeof CARD_SELECT }>;
+
+export type RecSection = {
+  key: string;
+  title: string;
+  reason: string;
+  items: ProductionCard[];
+};
+
+function recencyScore(date: Date | null): number {
+  if (!date) return 0;
+  const days = (Date.now() - new Date(date).getTime()) / 86400000;
+  return Math.max(0, 14 - Math.min(14, days / 7));
+}
+
+function popularityScore(item: ProductionCard): number {
+  return Math.log10(1 + item.likeCount * 3 + item.viewCount + item.commentCount * 2) * 3;
+}
+
+export async function personalizedRecommendations(userId: string): Promise<{
+  requiresVerification: boolean;
+  optedOut: boolean;
+  sections: RecSection[];
+}> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { emailVerified: true, personalizationOptOut: true },
+  });
+  if (!user) return { requiresVerification: true, optedOut: false, sections: [] };
+  if (!user.emailVerified) return { requiresVerification: true, optedOut: false, sections: [] };
+
+  const [interests, recentViews, latestView] = await Promise.all([
+    prisma.viewerInterest.findMany({ where: { userId }, orderBy: { weight: "desc" }, take: 12 }),
+    prisma.viewEvent.findMany({
+      where: { userId, kind: { in: ["view", "search", "audio"] } },
+      orderBy: { createdAt: "desc" },
+      take: 40,
+      select: { category: true, productionId: true, kind: true },
+    }),
+    prisma.viewEvent.findFirst({
+      where: { userId, kind: "view", productionId: { not: null } },
+      orderBy: { createdAt: "desc" },
+      include: { production: { select: { id: true, title: true, category: true } } },
+    }),
+  ]);
+
+  if (user.personalizationOptOut) {
+    const latest = await prisma.production.findMany({
+      where: { status: "PUBLISHED" },
+      orderBy: { publishedAt: "desc" },
+      take: 12,
+      select: CARD_SELECT,
+    });
+    return {
+      requiresVerification: false,
+      optedOut: true,
+      sections: latest.length
+        ? [{ key: "latest", title: "Latest Productions", reason: "Personalization is disabled, so these are the newest published productions.", items: latest }]
+        : [],
+    };
+  }
+
+  const categoryScore = new Map<string, number>();
+  for (const interest of interests) categoryScore.set(interest.category, (categoryScore.get(interest.category) || 0) + interest.weight * 4);
+  for (const view of recentViews) {
+    if (!view.category) continue;
+    categoryScore.set(view.category, (categoryScore.get(view.category) || 0) + (view.kind === "audio" ? 2 : 1));
+  }
+
+  const likedCategories = await prisma.like.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    take: 30,
+    select: { production: { select: { category: true } } },
+  });
+  for (const like of likedCategories) {
+    categoryScore.set(like.production.category, (categoryScore.get(like.production.category) || 0) + 5);
+  }
+
+  const all = await prisma.production.findMany({
+    where: { status: "PUBLISHED" },
+    orderBy: [{ publishedAt: "desc" }],
+    take: 200,
+    select: CARD_SELECT,
+  });
+
+  const ranked = all
+    .map((item) => ({
+      item,
+      score:
+        (categoryScore.get(item.category) || 0) +
+        (item.featured ? 6 : 0) +
+        recencyScore(item.publishedAt) +
+        popularityScore(item),
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  const sections: RecSection[] = [];
+  const used = new Set<string>();
+  const takeUnique = (list: ProductionCard[], limit: number, exclude?: Set<string>) => {
+    const out: ProductionCard[] = [];
+    for (const item of list) {
+      if (used.has(item.id) || exclude?.has(item.id)) continue;
+      out.push(item);
+      used.add(item.id);
+      if (out.length >= limit) break;
+    }
+    return out;
+  };
+
+  const recommended = takeUnique(ranked.map((r) => r.item), 10);
+  if (recommended.length) {
+    sections.push({
+      key: "for-you",
+      title: "Recommended for You",
+      reason: "Based on your likes, interests and viewing activity.",
+      items: recommended,
+    });
+  }
+
+  if (latestView?.production) {
+    const related = takeUnique(
+      ranked.filter((r) => r.item.category === latestView.production!.category).map((r) => r.item),
+      8
+    );
+    if (related.length) {
+      sections.push({
+        key: "because-watched",
+        title: `Because You Watched “${latestView.production.title}”`,
+        reason: `More from ${latestView.production.category}.`,
+        items: related,
+      });
+    }
+  }
+
+  const topCategories = [...categoryScore.entries()].sort((a, b) => b[1] - a[1]).filter(([, w]) => w > 0).slice(0, 3);
+  if (topCategories.length) {
+    sections.push({
+      key: "favorite-categories",
+      title: "Your Favorite Categories",
+      reason: topCategories.map(([c]) => c).join(" · "),
+      items: takeUnique(
+        ranked.filter((r) => topCategories.some(([c]) => c === r.item.category)).map((r) => r.item),
+        10
+      ),
+    });
+  }
+
+  sections.push({
+    key: "matching-interests",
+    title: "New Productions Matching Your Interests",
+    reason: "Recent productions connected to what you enjoy.",
+    items: takeUnique(
+      all.filter((item) => (categoryScore.get(item.category) || 0) > 0),
+      10
+    ),
+  });
+
+  sections.push({
+    key: "discover",
+    title: "Discover Something Different",
+    reason: "Published productions outside your usual categories.",
+    items: takeUnique(
+      all.filter((item) => !categoryScore.has(item.category)),
+      8
+    ),
+  });
+
+  return {
+    requiresVerification: false,
+    optedOut: false,
+    sections: sections.filter((section) => section.items.length > 0),
+  };
+}
+
+/* ----------------------------------------------------------------------------
+ * Small helpers
+ * ------------------------------------------------------------------------- */
+
+export function slugify(input: string): string {
+  const base = input
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .slice(0, 70);
+  return base || "production";
+}
+
+export async function uniqueSlug(title: string): Promise<string> {
+  const base = slugify(title);
+  let slug = base;
+  let n = 1;
+  while (await prisma.production.findUnique({ where: { slug }, select: { id: true } })) {
+    n += 1;
+    slug = `${base}-${n}`;
+  }
+  return slug;
+}
+
+export function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const parsed = typeof value === "number" ? value : parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}

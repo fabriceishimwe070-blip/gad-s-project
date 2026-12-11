@@ -1,0 +1,1208 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  api,
+  cx,
+  fmtCount,
+  fmtDate,
+  fmtDuration,
+  type PortfolioSectionData,
+  type Production,
+  uploadFile,
+  type UploadKind,
+} from "@/lib/client";
+import { Icon, useApp } from "@/components/Shell";
+import {
+  EmptyState,
+  ErrorState,
+  Loading,
+  Modal,
+  ProductionCard,
+  type Item,
+} from "@/components/Public";
+
+/* -------------------------------------------------------------------------- */
+/* Types + helpers                                                            */
+/* -------------------------------------------------------------------------- */
+
+type Content = Record<string, any>;
+
+type PortfolioData = {
+  published: boolean;
+  sections: PortfolioSectionData[];
+  productions: Item[];
+};
+
+function contentOf(section: PortfolioSectionData): Content {
+  const value = section.draftContent ?? section.content;
+  return value && typeof value === "object" ? (value as Content) : {};
+}
+function text(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+function numberValue(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+function list<T = Content>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+function socialUrl(value: string, base: string): string {
+  if (!value) return "";
+  const trimmed = value.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `${base}${trimmed.replace(/^@/, "")}`;
+}
+function paragraphs(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item)).filter(Boolean);
+  if (typeof value === "string") return value.split(/\n\s*\n/).map((item) => item.trim()).filter(Boolean);
+  return [];
+}
+
+const SHAPES = [
+  ["circle", "Circle"],
+  ["square", "Square"],
+  ["rounded", "Rounded"],
+  ["portrait", "Portrait"],
+  ["heart", "Heart"],
+  ["arch", "Arch"],
+];
+
+export function Photo({
+  src,
+  shape = "circle",
+  zoom = 1,
+  x = 50,
+  y = 50,
+  alt = "",
+}: {
+  src?: string | null;
+  shape?: string;
+  zoom?: number;
+  x?: number;
+  y?: number;
+  alt?: string;
+}) {
+  const className = cx("portfolio-photo", `mask-${shape || "circle"}`);
+  if (!src) {
+    return <div className={cx(className, "photo-empty")}><Icon name="user" size={48} /><span>No photograph</span></div>;
+  }
+  return (
+    <div className={className}>
+      <img
+        src={src}
+        alt={alt}
+        style={{ objectPosition: `${x}% ${y}%`, transform: `scale(${Math.min(2.5, Math.max(1, zoom))})` }}
+        loading="lazy"
+      />
+    </div>
+  );
+}
+
+function SectionShell({ section, owner, children }: { section: PortfolioSectionData; owner: boolean; children: React.ReactNode }) {
+  return (
+    <section className={`portfolio-section section-${section.kind}`} id={section.kind}>
+      <div className="portfolio-section-inner">
+        <header className="portfolio-section-head">
+          <span className="section-index">{String(section.order + 1).padStart(2, "0")}</span>
+          <h2>{section.title}</h2>
+          <span className="section-line" />
+          {owner && <Link href="/studio/portfolio" className="edit-chip"><Icon name="edit" size={14} /> Edit</Link>}
+        </header>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function EmptySection({ owner, label }: { owner: boolean; label: string }) {
+  return (
+    <div className="portfolio-empty">
+      <p>{owner ? `This section is ready for your ${label}. Use Edit to add information.` : "Details will be published soon."}</p>
+      {owner && <Link href="/studio/portfolio" className="btn">Add {label}</Link>}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Public portfolio                                                           */
+/* -------------------------------------------------------------------------- */
+
+export function PortfolioPage() {
+  const { user, music } = useApp();
+  const [data, setData] = useState<PortfolioData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const owner = user?.role === "OWNER";
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setData(await api<PortfolioData>("/api/portfolio"));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load the portfolio.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (loading) return <div className="page"><Loading label="Opening the portfolio…" /></div>;
+  if (error) return <div className="page"><ErrorState message={error} retry={load} /></div>;
+  if (!data) return null;
+
+  if (!data.published && !owner) {
+    return (
+      <div className="page">
+        <div className="portfolio-coming">
+          <span className="hero-letter">G</span>
+          <h1>Portfolio in preparation</h1>
+          <p className="muted">The professional portfolio has not been published yet. Explore the published productions in the meantime.</p>
+          <Link href="/" className="btn btn-neon">Back to home</Link>
+        </div>
+      </div>
+    );
+  }
+
+  const visible = data.sections.filter((section) => owner || (section.published && section.visible));
+  const hero = visible.find((section) => section.kind === "hero");
+  const audioItems = data.productions.filter((item) => item.type === "AUDIO");
+  const byId = new Map(data.productions.map((item) => [item.id, item]));
+
+  return (
+    <div className="portfolio">
+      <svg width="0" height="0" className="svg-defs" aria-hidden="true">
+        <defs>
+          <clipPath id="gad-heart-shape" clipPathUnits="objectBoundingBox">
+            <path d="M0.5,0.96 C0.18,0.72 0,0.48 0.04,0.27 C0.1,0.03 0.34,0 0.5,0.2 C0.66,0 0.9,0.03 0.96,0.27 C1,0.48 0.82,0.72 0.5,0.96 Z" />
+          </clipPath>
+        </defs>
+      </svg>
+
+      {owner && !data.published && (
+        <div className="draft-banner">
+          <span><Icon name="eye" size={16} /> Draft preview — visitors cannot see this portfolio until you publish it.</span>
+          <div>
+            <Link href="/studio/portfolio" className="btn btn-neon">Open editor</Link>
+            <button type="button" className="btn" onClick={async () => { await api("/api/portfolio/publish", { method: "POST" }); await load(); }}>Publish now</button>
+          </div>
+        </div>
+      )}
+
+      {hero ? <PortfolioHero section={hero} owner={owner} /> : (
+        <section className="portfolio-hero">
+          <div className="portfolio-hero-copy">
+            <span className="eyebrow">Professional portfolio</span>
+            <h1>Ishimwe Fabrice</h1>
+            <p className="hero-title">Filmmaker · Photographer · Creative Technologist</p>
+            <p className="muted">{owner ? "Add your introduction in the portfolio editor." : "Portfolio introduction."}</p>
+            {owner && <Link href="/studio/portfolio" className="btn btn-neon">Build the hero section</Link>}
+          </div>
+        </section>
+      )}
+
+      <div className="portfolio-music-bar">
+        <div>
+          <Icon name="music" />
+          <span>Listen while you explore</span>
+        </div>
+        <div className="portfolio-music-actions">
+          {audioItems.find((item) => item.isDefaultTrack) && (
+            <button type="button" className="btn btn-neon" onClick={() => { const track = audioItems.find((item) => item.isDefaultTrack)!; music.playFromQueue(audioItems, track); }}>
+              <Icon name="play" size={16} /> Play default soundtrack
+            </button>
+          )}
+          <button type="button" className="btn" onClick={music.openLibrary}><Icon name="folder" size={16} /> Music library</button>
+        </div>
+      </div>
+
+      {visible.filter((section) => section.kind !== "hero").map((section) => (
+        <PortfolioSectionView
+          key={section.id}
+          section={section}
+          owner={owner}
+          productions={data.productions}
+          byId={byId}
+          audioItems={audioItems}
+        />
+      ))}
+
+      {visible.length === 0 && <div className="page"><EmptyState title="The portfolio is empty" body={owner ? "Add sections in the portfolio editor." : "The owner is preparing the portfolio."} action={owner ? <Link href="/studio/portfolio" className="btn btn-neon">Open editor</Link> : undefined} /></div>}
+
+      <div className="portfolio-signoff">
+        <span className="hero-letter small">G</span>
+        <p>GAD&apos;S PROJECT</p>
+        <small>Made by Programmer Ishimwe Fabrice</small>
+      </div>
+    </div>
+  );
+}
+
+function PortfolioHero({ section, owner }: { section: PortfolioSectionData; owner: boolean }) {
+  const content = contentOf(section);
+  const name = text(content.name, "Ishimwe Fabrice");
+  const title = text(content.title, "Filmmaker · Photographer · Creative Technologist");
+  const intro = text(content.intro);
+  const email = text(content.email);
+  const instagram = text(content.instagram);
+  const facebook = text(content.facebook);
+  const website = text(content.website);
+  return (
+    <section className="portfolio-hero" id="hero" style={content.background ? { backgroundImage: `linear-gradient(90deg, rgba(0,0,0,.92), rgba(0,0,0,.55)), url(${content.background})` } : undefined}>
+      <div className="portfolio-hero-copy">
+        <span className="eyebrow">Professional portfolio · {new Date().getFullYear()}</span>
+        <h1>{name}</h1>
+        <p className="hero-title">{title}</p>
+        {intro && <p className="portfolio-intro">{intro}</p>}
+        <div className="hero-actions">
+          <a href="#contact" className="btn btn-neon"><Icon name="comment" size={16} /> Get in touch</a>
+          {email && <a href={`mailto:${email}`} className="btn"><Icon name="user" size={16} /> Email</a>}
+          {owner && <Link href="/studio/portfolio" className="btn"><Icon name="edit" size={16} /> Edit hero</Link>}
+        </div>
+        <div className="portfolio-socials">
+          {instagram && <a href={socialUrl(instagram, "https://instagram.com/")} target="_blank" rel="noreferrer">Instagram</a>}
+          {facebook && <a href={socialUrl(facebook, "https://facebook.com/")} target="_blank" rel="noreferrer">Facebook</a>}
+          {website && <a href={socialUrl(website, "https://")} target="_blank" rel="noreferrer">Website</a>}
+        </div>
+      </div>
+      <div className="portfolio-hero-photo">
+        <Photo
+          src={text(content.photo)}
+          shape={text(content.photoShape, "circle")}
+          zoom={numberValue(content.photoZoom, 1)}
+          x={numberValue(content.photoX, 50)}
+          y={numberValue(content.photoY, 50)}
+          alt={name}
+        />
+        <span className="photo-caption">Ishimwe Fabrice · GAD&apos;S PROJECT</span>
+      </div>
+    </section>
+  );
+}
+
+function PortfolioSectionView({
+  section,
+  owner,
+  productions,
+  byId,
+  audioItems,
+}: {
+  section: PortfolioSectionData;
+  owner: boolean;
+  productions: Item[];
+  byId: Map<string, Item>;
+  audioItems: Item[];
+}) {
+  const content = contentOf(section);
+  const heading = text(content.heading, section.title);
+
+  if (section.kind === "about") {
+    const items = paragraphs(content.paragraphs);
+    return (
+      <SectionShell section={section} owner={owner}>
+        <div className="portfolio-about">
+          <div>
+            {items.length ? items.map((paragraph, index) => <p key={index}>{paragraph}</p>) : <EmptySection owner={owner} label="biography" />}
+          </div>
+          <Photo src={text(content.image)} shape={text(content.imageShape, "rounded")} alt="About" />
+        </div>
+      </SectionShell>
+    );
+  }
+
+  if (section.kind === "skills") {
+    const groups = list(content.groups);
+    return (
+      <SectionShell section={section} owner={owner}>
+        <h3 className="sr-only">{heading}</h3>
+        {groups.length === 0 && <EmptySection owner={owner} label="skills" />}
+        <div className="skill-groups">
+          {groups.map((group, index) => (
+            <div className="skill-group" key={index}>
+              <h3>{text(group.name, "Skills")}</h3>
+              <div className="skill-items">
+                {list(group.items).map((skill, skillIndex) => (
+                  <div className="skill-item" key={skillIndex}>
+                    <div className="skill-item-head">
+                      <strong>{text(skill.name)}</strong>
+                      {skill.level !== undefined && skill.level !== "" && <span>{Number(skill.level) || 0}%</span>}
+                    </div>
+                    {text(skill.description) && <p>{text(skill.description)}</p>}
+                    {skill.level !== undefined && skill.level !== "" && (
+                      <div className="skill-bar"><span style={{ width: `${Math.max(0, Math.min(100, Number(skill.level) || 0))}%` }} /></div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </SectionShell>
+    );
+  }
+
+  if (section.kind === "education" || section.kind === "experience") {
+    const entries = list(content.entries);
+    return (
+      <SectionShell section={section} owner={owner}>
+        {entries.length === 0 && <EmptySection owner={owner} label={section.kind} />}
+        <div className="timeline">
+          {entries.map((entry, index) => (
+            <article className="timeline-item" key={index}>
+              <span className="timeline-dot" />
+              <div>
+                <span className="timeline-date">{text(entry.start)}{text(entry.end) ? ` — ${text(entry.end)}` : ""}</span>
+                <h3>{text(entry.position, text(entry.qualification, "Entry"))}</h3>
+                <p className="timeline-org">{text(entry.organization)}</p>
+                {text(entry.description) && <p className="muted">{text(entry.description)}</p>}
+              </div>
+            </article>
+          ))}
+        </div>
+      </SectionShell>
+    );
+  }
+
+  if (section.kind === "achievements") {
+    const entries = list(content.entries);
+    return (
+      <SectionShell section={section} owner={owner}>
+        {entries.length === 0 && <EmptySection owner={owner} label="achievements" />}
+        <div className="card-grid three">
+          {entries.map((entry, index) => (
+            <article className="portfolio-card" key={index}>
+              {text(entry.image) && <img src={text(entry.image)} alt="" loading="lazy" />}
+              <span className="muted small">{text(entry.date)}</span>
+              <h3>{text(entry.title, "Achievement")}</h3>
+              <p>{text(entry.description)}</p>
+            </article>
+          ))}
+        </div>
+      </SectionShell>
+    );
+  }
+
+  if (section.kind === "certificates") {
+    const entries = list(content.entries);
+    return (
+      <SectionShell section={section} owner={owner}>
+        {entries.length === 0 && <EmptySection owner={owner} label="certificates" />}
+        <div className="card-grid three">
+          {entries.map((entry, index) => (
+            <CertificateCard key={index} entry={entry} />
+          ))}
+        </div>
+      </SectionShell>
+    );
+  }
+
+  if (section.kind === "projects") {
+    const ids = list<string>(content.productionIds);
+    const selected = ids.map((id) => byId.get(id)).filter((item): item is Item => Boolean(item));
+    return (
+      <SectionShell section={section} owner={owner}>
+        {selected.length === 0 && <EmptySection owner={owner} label="projects" />}
+        <div className="feed-grid">{selected.map((item) => <ProductionCard key={item.id} production={item} />)}</div>
+      </SectionShell>
+    );
+  }
+
+  if (section.kind === "gallery") {
+    const images = list(content.images);
+    return (
+      <SectionShell section={section} owner={owner}>
+        {images.length === 0 && <EmptySection owner={owner} label="photographs" />}
+        <PortfolioGallery images={images} />
+      </SectionShell>
+    );
+  }
+
+  if (section.kind === "services") {
+    const items = list(content.items);
+    return (
+      <SectionShell section={section} owner={owner}>
+        {items.length === 0 && <EmptySection owner={owner} label="services" />}
+        <div className="card-grid three">
+          {items.map((item, index) => (
+            <article className="portfolio-card service-card" key={index}>
+              <span className="service-icon"><Icon name="star" size={20} /></span>
+              <h3>{text(item.name, "Service")}</h3>
+              <p>{text(item.description)}</p>
+            </article>
+          ))}
+        </div>
+      </SectionShell>
+    );
+  }
+
+  if (section.kind === "audio") {
+    return <AudioSection section={section} owner={owner} byId={byId} audioItems={audioItems} content={content} />;
+  }
+
+  if (section.kind === "contact") {
+    return (
+      <SectionShell section={section} owner={owner}>
+        <ContactSection content={content} />
+      </SectionShell>
+    );
+  }
+
+  const items = paragraphs(content.paragraphs);
+  return (
+    <SectionShell section={section} owner={owner}>
+      {items.length ? items.map((paragraph, index) => <p key={index}>{paragraph}</p>) : <EmptySection owner={owner} label="content" />}
+    </SectionShell>
+  );
+}
+
+// Portfolio audio uses the global soundtrack player.
+function AudioSection({
+  section,
+  owner,
+  content,
+  byId,
+  audioItems,
+}: {
+  section: PortfolioSectionData;
+  owner: boolean;
+  content: Content;
+  byId: Map<string, Item>;
+  audioItems: Item[];
+}) {
+  const { music } = useApp();
+  const ids = list<string>(content.productionIds);
+  const tracks = ids.map((id) => byId.get(id)).filter((item): item is Item => Boolean(item) && item!.type === "AUDIO");
+  return (
+    <SectionShell section={section} owner={owner}>
+      {tracks.length === 0 && <EmptySection owner={owner} label="audio showcase" />}
+      <div className="portfolio-audio">
+        {tracks.map((track) => (
+          <div className={cx("portfolio-audio-row", music.current?.id === track.id && "active")} key={track.id}>
+            <button
+              type="button"
+              className="audio-play"
+              aria-label={`Play ${track.title}`}
+              onClick={() => {
+                const queue = [...new Map([...tracks, ...audioItems].map((item) => [item.id, item])).values()];
+                if (music.current?.id === track.id) music.toggle();
+                else music.playFromQueue(queue, track);
+              }}
+            >
+              <Icon name={music.current?.id === track.id && music.playing ? "pause" : "play"} />
+            </button>
+            <span className="audio-cover">{track.thumbnailUrl ? <img src={track.thumbnailUrl} alt="" /> : <Icon name="music" size={18} />}</span>
+            <div>
+              <strong>{track.title}</strong>
+              <small>{track.artist || "GAD'S PROJECT"} · {fmtDuration(track.duration)}</small>
+            </div>
+            <button type="button" className="link-btn" onClick={() => music.openLibrary()}>Library</button>
+          </div>
+        ))}
+      </div>
+    </SectionShell>
+  );
+}
+
+function CertificateCard({ entry }: { entry: Content }) {
+  const [open, setOpen] = useState(false);
+  const image = text(entry.image);
+  return (
+    <>
+      <article className="portfolio-card certificate-card">
+        {image ? <button type="button" className="cert-image" onClick={() => setOpen(true)}><img src={image} alt="" loading="lazy" /></button> : <span className="cert-placeholder"><Icon name="star" size={24} /></span>}
+        <span className="muted small">{text(entry.date)}</span>
+        <h3>{text(entry.title, "Certificate")}</h3>
+        <p className="muted small">{text(entry.organization)}</p>
+        {text(entry.description) && <p>{text(entry.description)}</p>}
+        {text(entry.document) && <a className="link-btn" href={text(entry.document)} target="_blank" rel="noreferrer">Open document</a>}
+      </article>
+      {open && image && (
+        <Modal title={text(entry.title, "Certificate")} subtitle={text(entry.organization)} onClose={() => setOpen(false)} wide>
+          <img className="full-image" src={image} alt={text(entry.title, "Certificate")} />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function PortfolioGallery({ images }: { images: Content[] }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const image = open !== null ? images[open] : null;
+  if (!images.length) return null;
+  return (
+    <>
+      <div className="portfolio-gallery">
+        {images.map((item, index) => (
+          <button key={index} type="button" className={cx("portfolio-gallery-item", `mask-${text(item.shape, "rounded")}`)} onClick={() => setOpen(index)}>
+            <img src={text(item.url)} alt={text(item.caption)} loading="lazy" />
+            {text(item.caption) && <span className="gallery-caption">{text(item.caption)}</span>}
+          </button>
+        ))}
+      </div>
+      {image && open !== null && (
+        <Modal title={text(image.caption, "Photograph")} onClose={() => setOpen(null)} wide footer={
+          <div className="modal-nav">
+            <button type="button" className="btn" onClick={() => setOpen((value) => (value === null ? null : (value - 1 + images.length) % images.length))}>Previous</button>
+            <button type="button" className="btn" onClick={() => setOpen((value) => (value === null ? null : (value + 1) % images.length))}>Next</button>
+          </div>
+        }>
+          <img className="full-image" src={text(image.url)} alt={text(image.caption)} />
+          {text(image.caption) && <p className="muted center">{text(image.caption)}</p>}
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function ContactSection({ content }: { content: Content }) {
+  const { user, toast } = useApp();
+  const [name, setName] = useState(user?.name || "");
+  const [email, setEmail] = useState(user?.email || "");
+  const [body, setBody] = useState("");
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const showForm = content.showForm !== false;
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await api("/api/contact", { method: "POST", body: JSON.stringify({ name, email, body }) });
+      setSent(true);
+      setBody("");
+      toast("Message sent to the owner.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not send message.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="portfolio-contact">
+      <div>
+        <h3>Let&apos;s create something worth keeping.</h3>
+        <p className="muted">Choose a contact method or send a message directly through the website.</p>
+        <div className="contact-methods">
+          {text(content.email) && <a href={`mailto:${text(content.email)}`}><Icon name="user" size={16} /> {text(content.email)}</a>}
+          {text(content.phone) && <a href={`tel:${text(content.phone)}`}><Icon name="audio" size={16} /> {text(content.phone)}</a>}
+          {text(content.instagram) && <a href={socialUrl(text(content.instagram), "https://instagram.com/")} target="_blank" rel="noreferrer"><Icon name="star" size={16} /> Instagram</a>}
+          {text(content.facebook) && <a href={socialUrl(text(content.facebook), "https://facebook.com/")} target="_blank" rel="noreferrer"><Icon name="star" size={16} /> Facebook</a>}
+          {text(content.website) && <a href={socialUrl(text(content.website), "https://")} target="_blank" rel="noreferrer"><Icon name="portfolio" size={16} /> Website</a>}
+        </div>
+      </div>
+      {showForm && (
+        <form className="contact-form" onSubmit={submit}>
+          {sent ? (
+            <div className="success-box"><Icon name="check" /> Your message was sent. The owner will reply by email.</div>
+          ) : (
+            <>
+              <label className="field"><span>Name</span><input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} /></label>
+              <label className="field"><span>Email</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} /></label>
+              <label className="field"><span>Message</span><textarea rows={4} value={body} onChange={(event) => setBody(event.target.value)} required maxLength={4000} /></label>
+              <button type="submit" className="btn btn-neon" disabled={busy}>{busy ? "Sending…" : "Send message"}</button>
+            </>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Owner portfolio editor                                                     */
+/* -------------------------------------------------------------------------- */
+
+const KINDS = [
+  ["hero", "Hero / introduction"],
+  ["about", "About me"],
+  ["skills", "Skills"],
+  ["education", "Education"],
+  ["experience", "Work experience"],
+  ["achievements", "Achievements"],
+  ["certificates", "Certificates"],
+  ["projects", "Projects & productions"],
+  ["gallery", "Photography gallery"],
+  ["services", "Services"],
+  ["audio", "Audio showcase"],
+  ["contact", "Contact"],
+  ["custom", "Custom section"],
+];
+
+function defaultContent(kind: string): Content {
+  switch (kind) {
+    case "hero": return { name: "Ishimwe Fabrice", title: "Filmmaker · Photographer · Creative Technologist", intro: "", photo: "", background: "", photoShape: "circle", photoZoom: 1, photoX: 50, photoY: 50, email: "", instagram: "", facebook: "", website: "" };
+    case "about": return { heading: "About Me", paragraphs: [], image: "", imageShape: "rounded" };
+    case "skills": return { heading: "Skills & Expertise", groups: [{ name: "Technical skills", items: [{ name: "", description: "", level: 80 }] }] };
+    case "education": return { heading: "Education", entries: [{ organization: "", qualification: "", start: "", end: "", description: "" }] };
+    case "experience": return { heading: "Work Experience", entries: [{ organization: "", position: "", start: "", end: "", description: "" }] };
+    case "achievements": return { heading: "Achievements & Awards", entries: [{ title: "", description: "", date: "", image: "" }] };
+    case "certificates": return { heading: "Certificates", entries: [{ title: "", organization: "", date: "", description: "", image: "", document: "" }] };
+    case "projects": return { heading: "Projects & Productions", productionIds: [] };
+    case "gallery": return { heading: "Photography", images: [] };
+    case "services": return { heading: "Services", items: [{ name: "", description: "" }] };
+    case "audio": return { heading: "Audio Showcase", productionIds: [] };
+    case "contact": return { heading: "Contact", email: "", phone: "", instagram: "", facebook: "", website: "", showForm: true };
+    default: return { heading: "New section", paragraphs: [] };
+  }
+}
+
+function FileButton({
+  label,
+  accept,
+  kind,
+  onUploaded,
+}: {
+  label: string;
+  accept: string;
+  kind: UploadKind;
+  onUploaded: (url: string) => void;
+}) {
+  const { config, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const choose = () => inputRef.current?.click();
+  const onChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try {
+      const result = await uploadFile(file, kind, config.storage);
+      onUploaded(result.url);
+      toast("File uploaded.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Upload failed.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn small" onClick={choose} disabled={busy}>{busy ? "Uploading…" : label}</button>
+      <input ref={inputRef} type="file" accept={accept} onChange={onChange} hidden />
+    </>
+  );
+}
+
+export function PortfolioEditor() {
+  const { user, toast } = useApp();
+  const [data, setData] = useState<PortfolioData | null>(null);
+  const [sections, setSections] = useState<PortfolioSectionData[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [addKind, setAddKind] = useState("about");
+  const [assets, setAssets] = useState<Item[]>([]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [portfolio, content] = await Promise.all([
+        api<PortfolioData>("/api/portfolio"),
+        api<{ items: Item[] }>("/api/content?limit=48"),
+      ]);
+      setData(portfolio);
+      setSections(portfolio.sections);
+      setAssets(content.items);
+      setSelectedId((previous) => previous && portfolio.sections.some((s) => s.id === previous) ? previous : portfolio.sections[0]?.id || null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load the portfolio editor.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user?.role === "OWNER") void load();
+    else setLoading(false);
+  }, [user, load]);
+
+  const selected = useMemo(() => sections.find((section) => section.id === selectedId) || null, [sections, selectedId]);
+  const content = selected ? contentOf(selected) : {};
+
+  if (!user) {
+    return <div className="page"><EmptyState title="Owner sign-in required" body="The portfolio editor is private." action={<Link href="/login" className="btn btn-neon">Sign in</Link>} /></div>;
+  }
+  if (user.role !== "OWNER") {
+    return <div className="page"><EmptyState title="Owner access only" body="You are signed in as a viewer. Portfolio editing is restricted to the owner." /></div>;
+  }
+
+  const updateContent = (next: Content) => {
+    if (!selected) return;
+    setSections((previous) => previous.map((section) => section.id === selected.id ? { ...section, draftContent: next, content: section.content } : section));
+  };
+  const updateTitle = (title: string) => {
+    if (!selected) return;
+    setSections((previous) => previous.map((section) => section.id === selected.id ? { ...section, title } : section));
+  };
+
+  const saveSection = async () => {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await api("/api/portfolio", { method: "PATCH", body: JSON.stringify({ id: selected.id, title: selected.title, content }) });
+      toast("Section saved as draft.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not save section.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const move = async (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= sections.length) return;
+    const next = [...sections];
+    [next[index], next[target]] = [next[target], next[index]];
+    setSections(next);
+    try {
+      await api("/api/portfolio/reorder", { method: "POST", body: JSON.stringify({ ids: next.map((section) => section.id) }) });
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not reorder sections.", "error");
+      await load();
+    }
+  };
+
+  const toggleVisible = async (section: PortfolioSectionData) => {
+    try {
+      await api("/api/portfolio", { method: "PATCH", body: JSON.stringify({ id: section.id, visible: !section.visible }) });
+      setSections((previous) => previous.map((item) => item.id === section.id ? { ...item, visible: !item.visible } : item));
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not change visibility.", "error");
+    }
+  };
+
+  const remove = async (section: PortfolioSectionData) => {
+    if (!window.confirm(`Remove the “${section.title}” section? The published snapshot will also be removed.`)) return;
+    try {
+      await api(`/api/portfolio?id=${encodeURIComponent(section.id)}`, { method: "DELETE" });
+      setSections((previous) => previous.filter((item) => item.id !== section.id));
+      setSelectedId((previous) => previous === section.id ? null : previous);
+      toast("Section removed.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not remove section.", "error");
+    }
+  };
+
+  const addSection = async () => {
+    setBusy(true);
+    try {
+      const result = await api<{ section: PortfolioSectionData }>("/api/portfolio", {
+        method: "POST",
+        body: JSON.stringify({ kind: addKind, title: KINDS.find(([kind]) => kind === addKind)?.[1] || "New section", content: defaultContent(addKind) }),
+      });
+      setSections((previous) => [...previous, result.section]);
+      setSelectedId(result.section.id);
+      toast("Section added.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not add section.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const publish = async () => {
+    setBusy(true);
+    try {
+      await api("/api/portfolio/publish", { method: "POST" });
+      toast("Portfolio published. Visitors can now see it.", "success");
+      await load();
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not publish portfolio.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unpublish = async () => {
+    setBusy(true);
+    try {
+      await api("/api/portfolio/unpublish", { method: "POST" });
+      toast("Portfolio hidden from visitors. Drafts are preserved.", "success");
+      await load();
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not unpublish portfolio.", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="page studio-page">
+      <header className="page-head">
+        <div>
+          <span className="eyebrow"><span className={cx("live-dot", data?.published && "on")} /> Portfolio editor</span>
+          <h1>Professional portfolio</h1>
+          <p className="muted">{data?.published ? "Published to visitors." : "Not published. Only you can preview this portfolio."}</p>
+        </div>
+        <div className="head-tools">
+          <Link href="/portfolio" className="btn"><Icon name="eye" size={16} /> Preview</Link>
+          <button type="button" className="btn btn-neon" onClick={publish} disabled={busy}>Publish portfolio</button>
+          {data?.published && <button type="button" className="btn" onClick={unpublish} disabled={busy}>Unpublish</button>}
+        </div>
+      </header>
+
+      {loading && <Loading label="Loading editor…" />}
+      {error && <ErrorState message={error} retry={load} />}
+
+      {!loading && !error && (
+        <div className="editor-layout">
+          <aside className="editor-side">
+            <div className="editor-side-head">
+              <h2>Sections</h2>
+              <span className="muted small">{sections.length}</span>
+            </div>
+            <div className="editor-section-list">
+              {sections.map((section, index) => (
+                <div key={section.id} className={cx("editor-section-item", section.id === selectedId && "active", !section.visible && "hidden-section")}>
+                  <button type="button" className="editor-section-name" onClick={() => setSelectedId(section.id)}>
+                    <span className="drag-dots">⋮⋮</span>
+                    <span>
+                      <strong>{section.title}</strong>
+                      <small>{section.kind}{section.published ? " · published" : " · draft"}</small>
+                    </span>
+                  </button>
+                  <div className="editor-section-tools">
+                    <button type="button" className="icon-btn tiny" onClick={() => move(index, -1)} aria-label="Move up"><Icon name="chevron" size={13} className="rotate-up" /></button>
+                    <button type="button" className="icon-btn tiny" onClick={() => move(index, 1)} aria-label="Move down"><Icon name="chevron" size={13} className="rotate-down" /></button>
+                    <button type="button" className="icon-btn tiny" onClick={() => toggleVisible(section)} aria-label={section.visible ? "Hide section" : "Show section"}><Icon name={section.visible ? "eye" : "lock"} size={13} /></button>
+                    <button type="button" className="icon-btn tiny danger" onClick={() => remove(section)} aria-label="Remove section"><Icon name="trash" size={13} /></button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="editor-add">
+              <select value={addKind} onChange={(event) => setAddKind(event.target.value)} aria-label="Section type">
+                {KINDS.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+              </select>
+              <button type="button" className="btn" onClick={addSection} disabled={busy}><Icon name="plus" size={15} /> Add section</button>
+            </div>
+          </aside>
+
+          <div className="editor-main">
+            {!selected ? (
+              <EmptyState title="Select a section" body="Choose a section on the left or add a new one." />
+            ) : (
+              <>
+                <div className="editor-toolbar">
+                  <div>
+                    <input className="title-input" value={selected.title} onChange={(event) => updateTitle(event.target.value)} aria-label="Section title" />
+                    <p className="muted small">Section type: {selected.kind} · {selected.published ? "has a published snapshot" : "draft only"}</p>
+                  </div>
+                  <div className="button-row">
+                    <button type="button" className="btn btn-neon" onClick={saveSection} disabled={busy}>{busy ? "Saving…" : "Save draft"}</button>
+                  </div>
+                </div>
+                <div className="editor-form">
+                  <SectionEditor kind={selected.kind} content={content} onChange={updateContent} assets={assets} />
+                </div>
+                <p className="muted small">Saving updates the draft only. Press “Publish portfolio” above to make all visible sections public.</p>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------- section forms ---------------------------- */
+
+function Field({ label, value, onChange, textarea, rows = 3, placeholder, type = "text" }: {
+  label: string;
+  value: string | number;
+  onChange: (value: string) => void;
+  textarea?: boolean;
+  rows?: number;
+  placeholder?: string;
+  type?: string;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {textarea ? (
+        <textarea rows={rows} value={String(value ?? "")} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
+      ) : (
+        <input type={type} value={String(value ?? "")} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
+      )}
+    </label>
+  );
+}
+
+function RowCard({ children, onRemove, title }: { children: React.ReactNode; onRemove: () => void; title: string }) {
+  return (
+    <div className="editor-row-card">
+      <div className="editor-row-head">
+        <strong>{title}</strong>
+        <button type="button" className="icon-btn tiny danger" onClick={onRemove} aria-label="Remove entry"><Icon name="trash" size={14} /></button>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SectionEditor({
+  kind,
+  content,
+  onChange,
+  assets,
+}: {
+  kind: string;
+  content: Content;
+  onChange: (content: Content) => void;
+  assets: Item[];
+}) {
+  const set = (patch: Content) => onChange({ ...content, ...patch });
+  const paragraphsValue = paragraphs(content.paragraphs);
+
+  if (kind === "hero") {
+    return (
+      <>
+        <div className="form-grid two">
+          <Field label="Full name" value={content.name || ""} onChange={(value) => set({ name: value })} />
+          <Field label="Professional title" value={content.title || ""} onChange={(value) => set({ title: value })} />
+        </div>
+        <Field label="Short introduction" textarea rows={4} value={content.intro || ""} onChange={(value) => set({ intro: value })} />
+        <div className="form-grid two">
+          <Field label="Email" value={content.email || ""} onChange={(value) => set({ email: value })} />
+          <Field label="Website" value={content.website || ""} onChange={(value) => set({ website: value })} />
+          <Field label="Instagram" value={content.instagram || ""} onChange={(value) => set({ instagram: value })} />
+          <Field label="Facebook" value={content.facebook || ""} onChange={(value) => set({ facebook: value })} />
+        </div>
+        <div className="image-editor">
+          <Photo src={content.photo} shape={content.photoShape || "circle"} zoom={numberValue(content.photoZoom, 1)} x={numberValue(content.photoX, 50)} y={numberValue(content.photoY, 50)} />
+          <div className="image-editor-controls">
+            <div className="button-row">
+              <FileButton label="Upload profile photograph" accept="image/*" kind="image" onUploaded={(url) => set({ photo: url })} />
+              {content.photo && <button type="button" className="btn small danger" onClick={() => set({ photo: "" })}>Remove</button>}
+            </div>
+            <label className="field"><span>Shape / mask</span>
+              <select value={content.photoShape || "circle"} onChange={(event) => set({ photoShape: event.target.value })}>
+                {SHAPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <label className="range-field"><span>Zoom {Number(content.photoZoom || 1).toFixed(2)}×</span><input type="range" min={1} max={2.5} step={0.01} value={numberValue(content.photoZoom, 1)} onChange={(event) => set({ photoZoom: Number(event.target.value) })} /></label>
+            <label className="range-field"><span>Horizontal position {numberValue(content.photoX, 50)}%</span><input type="range" min={0} max={100} value={numberValue(content.photoX, 50)} onChange={(event) => set({ photoX: Number(event.target.value) })} /></label>
+            <label className="range-field"><span>Vertical position {numberValue(content.photoY, 50)}%</span><input type="range" min={0} max={100} value={numberValue(content.photoY, 50)} onChange={(event) => set({ photoY: Number(event.target.value) })} /></label>
+            <p className="muted small">The original file is preserved; only the crop configuration is saved.</p>
+          </div>
+        </div>
+        <div className="button-row">
+          <FileButton label="Upload background photograph" accept="image/*" kind="image" onUploaded={(url) => set({ background: url })} />
+          {content.background && <button type="button" className="btn small danger" onClick={() => set({ background: "" })}>Remove background</button>}
+        </div>
+      </>
+    );
+  }
+
+  if (kind === "about") {
+    return (
+      <>
+        <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+        <label className="field">
+          <span>Biography (separate paragraphs with a blank line)</span>
+          <textarea rows={8} value={paragraphsValue.join("\n\n")} onChange={(event) => set({ paragraphs: event.target.value.split(/\n\s*\n/).map((item) => item.trim()).filter(Boolean) })} />
+        </label>
+        <div className="image-editor">
+          <Photo src={content.image} shape={content.imageShape || "rounded"} />
+          <div className="image-editor-controls">
+            <div className="button-row">
+              <FileButton label="Upload photograph" accept="image/*" kind="image" onUploaded={(url) => set({ image: url })} />
+              {content.image && <button type="button" className="btn small danger" onClick={() => set({ image: "" })}>Remove</button>}
+            </div>
+            <label className="field"><span>Shape / mask</span>
+              <select value={content.imageShape || "rounded"} onChange={(event) => set({ imageShape: event.target.value })}>
+                {SHAPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (kind === "skills") {
+    const groups = list(content.groups);
+    const updateGroup = (index: number, patch: Content) => set({ groups: groups.map((group, groupIndex) => groupIndex === index ? { ...group, ...patch } : group) });
+    return (
+      <>
+        <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+        {groups.map((group, groupIndex) => (
+          <RowCard key={groupIndex} title={group.name || `Group ${groupIndex + 1}`} onRemove={() => set({ groups: groups.filter((_, index) => index !== groupIndex) })}>
+            <Field label="Group name" value={group.name || ""} onChange={(value) => updateGroup(groupIndex, { name: value })} />
+            <div className="stack">
+              {list(group.items).map((skill, skillIndex) => (
+                <div className="sub-row" key={skillIndex}>
+                  <div className="form-grid two">
+                    <Field label="Skill" value={skill.name || ""} onChange={(value) => updateGroup(groupIndex, { items: list(group.items).map((item, index) => index === skillIndex ? { ...item, name: value } : item) })} />
+                    <Field label="Proficiency %" type="number" value={skill.level ?? ""} onChange={(value) => updateGroup(groupIndex, { items: list(group.items).map((item, index) => index === skillIndex ? { ...item, level: value === "" ? "" : Number(value) } : item) })} />
+                  </div>
+                  <Field label="Description" value={skill.description || ""} onChange={(value) => updateGroup(groupIndex, { items: list(group.items).map((item, index) => index === skillIndex ? { ...item, description: value } : item) })} />
+                  <button type="button" className="link-btn danger" onClick={() => updateGroup(groupIndex, { items: list(group.items).filter((_, index) => index !== skillIndex) })}>Remove skill</button>
+                </div>
+              ))}
+            </div>
+            <button type="button" className="btn small" onClick={() => updateGroup(groupIndex, { items: [...list(group.items), { name: "", description: "", level: 80 }] })}><Icon name="plus" size={14} /> Add skill</button>
+          </RowCard>
+        ))}
+        <button type="button" className="btn" onClick={() => set({ groups: [...groups, { name: "New group", items: [{ name: "", description: "", level: 80 }] }] })}><Icon name="plus" size={15} /> Add skill group</button>
+      </>
+    );
+  }
+
+  if (kind === "education" || kind === "experience") {
+    const entries = list(content.entries);
+    const updateEntry = (index: number, patch: Content) => set({ entries: entries.map((entry, entryIndex) => entryIndex === index ? { ...entry, ...patch } : entry) });
+    return (
+      <>
+        <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+        {entries.map((entry, index) => (
+          <RowCard key={index} title={`${entry.organization || "Entry"} ${entry.start ? `· ${entry.start}` : ""}`} onRemove={() => set({ entries: entries.filter((_, entryIndex) => entryIndex !== index) })}>
+            <div className="form-grid two">
+              <Field label={kind === "education" ? "Institution" : "Organization"} value={entry.organization || ""} onChange={(value) => updateEntry(index, { organization: value })} />
+              <Field label={kind === "education" ? "Qualification" : "Position"} value={entry.position || entry.qualification || ""} onChange={(value) => updateEntry(index, { [kind === "education" ? "qualification" : "position"]: value })} />
+              <Field label="Start date" value={entry.start || ""} onChange={(value) => updateEntry(index, { start: value })} placeholder="2024" />
+              <Field label="End date (optional)" value={entry.end || ""} onChange={(value) => updateEntry(index, { end: value })} placeholder="Present" />
+            </div>
+            <Field label="Description" textarea value={entry.description || ""} onChange={(value) => updateEntry(index, { description: value })} />
+          </RowCard>
+        ))}
+        <button type="button" className="btn" onClick={() => set({ entries: [...entries, { organization: "", position: "", qualification: "", start: "", end: "", description: "" }] })}><Icon name="plus" size={15} /> Add {kind} entry</button>
+      </>
+    );
+  }
+
+  if (kind === "achievements" || kind === "certificates") {
+    const entries = list(content.entries);
+    const updateEntry = (index: number, patch: Content) => set({ entries: entries.map((entry, entryIndex) => entryIndex === index ? { ...entry, ...patch } : entry) });
+    return (
+      <>
+        <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+        {entries.map((entry, index) => (
+          <RowCard key={index} title={entry.title || `${kind === "achievements" ? "Achievement" : "Certificate"} ${index + 1}`} onRemove={() => set({ entries: entries.filter((_, entryIndex) => entryIndex !== index) })}>
+            <div className="form-grid two">
+              <Field label="Title" value={entry.title || ""} onChange={(value) => updateEntry(index, { title: value })} />
+              <Field label="Date" value={entry.date || ""} onChange={(value) => updateEntry(index, { date: value })} placeholder="2025" />
+              <Field label="Issuing organization" value={entry.organization || ""} onChange={(value) => updateEntry(index, { organization: value })} />
+            </div>
+            <Field label="Description" textarea value={entry.description || ""} onChange={(value) => updateEntry(index, { description: value })} />
+            <div className="button-row">
+              <FileButton label={entry.image ? "Replace image" : "Upload image"} accept="image/*" kind="image" onUploaded={(url) => updateEntry(index, { image: url })} />
+              {entry.image && <button type="button" className="btn small danger" onClick={() => updateEntry(index, { image: "" })}>Remove image</button>}
+              {kind === "certificates" && <FileButton label="Upload document (PDF)" accept="application/pdf,image/*" kind="document" onUploaded={(url) => updateEntry(index, { document: url })} />}
+            </div>
+            {entry.image && <img className="editor-preview-image" src={entry.image} alt="" />}
+          </RowCard>
+        ))}
+        <button type="button" className="btn" onClick={() => set({ entries: [...entries, { title: "", organization: "", date: "", description: "", image: "", document: "" }] })}><Icon name="plus" size={15} /> Add {kind === "achievements" ? "achievement" : "certificate"}</button>
+      </>
+    );
+  }
+
+  if (kind === "projects" || kind === "audio") {
+    const selectedIds = list<string>(content.productionIds);
+    const pool = assets.filter((item) => kind === "audio" ? item.type === "AUDIO" : item.type !== "AUDIO" && item.type !== "IMAGE");
+    return (
+      <>
+        <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+        <p className="muted small">Select published productions to connect to this portfolio section.</p>
+        <div className="asset-picker">
+          {pool.length === 0 && <p className="muted small">No published productions available yet.</p>}
+          {pool.map((item) => {
+            const checked = selectedIds.includes(item.id);
+            return (
+              <label key={item.id} className={cx("asset-option", checked && "active")}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => set({ productionIds: checked ? selectedIds.filter((id) => id !== item.id) : [...selectedIds, item.id] })}
+                />
+                <span className="asset-thumb">{item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" /> : <Icon name="video" size={16} />}</span>
+                <span><strong>{item.title}</strong><small>{item.type} · {item.category}</small></span>
+              </label>
+            );
+          })}
+        </div>
+      </>
+    );
+  }
+
+  if (kind === "gallery") {
+    const images = list(content.images);
+    const updateImage = (index: number, patch: Content) => set({ images: images.map((image, imageIndex) => imageIndex === index ? { ...image, ...patch } : image) });
+    return (
+      <>
+        <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+        {images.map((image, index) => (
+          <RowCard key={index} title={image.caption || `Photograph ${index + 1}`} onRemove={() => set({ images: images.filter((_, imageIndex) => imageIndex !== index) })}>
+            <div className="form-grid two">
+              <Field label="Caption" value={image.caption || ""} onChange={(value) => updateImage(index, { caption: value })} />
+              <label className="field"><span>Shape / mask</span>
+                <select value={image.shape || "rounded"} onChange={(event) => updateImage(index, { shape: event.target.value })}>
+                  {SHAPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+            </div>
+            <Field label="Image URL" value={image.url || ""} onChange={(value) => updateImage(index, { url: value })} />
+            <div className="button-row">
+              <FileButton label={image.url ? "Replace photograph" : "Upload photograph"} accept="image/*" kind="image" onUploaded={(url) => updateImage(index, { url })} />
+              {image.url && <img className="editor-preview-image" src={image.url} alt="" />}
+            </div>
+          </RowCard>
+        ))}
+        <button type="button" className="btn" onClick={() => set({ images: [...images, { url: "", caption: "", shape: "rounded" }] })}><Icon name="plus" size={15} /> Add photograph</button>
+      </>
+    );
+  }
+
+  if (kind === "services") {
+    const items = list(content.items);
+    const updateItem = (index: number, patch: Content) => set({ items: items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item) });
+    return (
+      <>
+        <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+        {items.map((item, index) => (
+          <RowCard key={index} title={item.name || `Service ${index + 1}`} onRemove={() => set({ items: items.filter((_, itemIndex) => itemIndex !== index) })}>
+            <Field label="Service name" value={item.name || ""} onChange={(value) => updateItem(index, { name: value })} />
+            <Field label="Description" textarea value={item.description || ""} onChange={(value) => updateItem(index, { description: value })} />
+          </RowCard>
+        ))}
+        <button type="button" className="btn" onClick={() => set({ items: [...items, { name: "", description: "" }] })}><Icon name="plus" size={15} /> Add service</button>
+      </>
+    );
+  }
+
+  if (kind === "contact") {
+    return (
+      <>
+        <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+        <div className="form-grid two">
+          <Field label="Email" value={content.email || ""} onChange={(value) => set({ email: value })} />
+          <Field label="Phone" value={content.phone || ""} onChange={(value) => set({ phone: value })} />
+          <Field label="Instagram" value={content.instagram || ""} onChange={(value) => set({ instagram: value })} />
+          <Field label="Facebook" value={content.facebook || ""} onChange={(value) => set({ facebook: value })} />
+          <Field label="Website" value={content.website || ""} onChange={(value) => set({ website: value })} />
+        </div>
+        <label className="toggle-row"><input type="checkbox" checked={content.showForm !== false} onChange={(event) => set({ showForm: event.target.checked })} /><span>Show the contact form</span></label>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
+      <label className="field">
+        <span>Content (separate paragraphs with a blank line)</span>
+        <textarea rows={8} value={paragraphsValue.join("\n\n")} onChange={(event) => set({ paragraphs: event.target.value.split(/\n\s*\n/).map((item) => item.trim()).filter(Boolean) })} />
+      </label>
+    </>
+  );
+}
