@@ -248,7 +248,7 @@ export function ProductionRow({ item }: { item: Item }) {
       <div>
         <strong>{item.title}</strong>
         <p className="muted small">GAD&apos;S PROJECT · {fmtCount(item.viewCount)} views</p>
-        <p className="muted small">{fmtDate(item.publishedAt)}</p>
+        <p className="muted small">{fmtDate(item.publishedAt)}{item.category ? ` · ${item.category}` : ""}</p>
       </div>
     </Link>
   );
@@ -912,7 +912,7 @@ function VideoPlayer({ production }: { production: Detail }) {
       </div>
 
       {parts.length > 1 && (
-        <div className="parts-list">
+        <div id="watch-parts" className="parts-list watch-anchor">
           <h3>Parts</h3>
           {parts.map((part, index) => (
             <button key={part.id} type="button" className={cx("part-row", index === partIndex && "active")} onClick={() => { setPartIndex(index); setTime(0); }}>
@@ -928,7 +928,7 @@ function VideoPlayer({ production }: { production: Detail }) {
       )}
 
       {production.chapters.length > 0 && (
-        <div className="chapters">
+        <div id="watch-chapters" className="chapters watch-anchor">
           <h3>Chapters</h3>
           <div className="chapter-list">
             {production.chapters.map((chapter) => (
@@ -963,13 +963,52 @@ export function WatchPage({ id }: { id: string }) {
   const { user } = useApp();
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [activeJump, setActiveJump] = useState("watch-overview");
 
   if (loading) return <div className="page"><Loading label="Loading production…" /></div>;
   if (error || !data) return <div className="page"><ErrorState message={error || "Production not found."} retry={reload} /></div>;
   const production = data.production;
+  const section =
+    production.type === "DOCUMENTARY"
+      ? { href: "/documentaries", label: "Documentaries" }
+      : production.type === "HIGHLIGHT"
+        ? { href: "/highlights", label: "Highlights" }
+        : production.type === "IMAGE"
+          ? { href: "/images", label: "Photography" }
+          : production.type === "AUDIO"
+            ? { href: "/audio", label: "Audio" }
+            : { href: "/videos", label: "Videos" };
+  const description = production.description || "No description has been added.";
+  const longDescription = description.length > 180;
+  const playableParts = production.parts.filter((part) => part.mediaUrl).length;
+  const jumps = [
+    { id: "watch-overview", label: "Overview" },
+    ...(production.chapters.length > 0 ? [{ id: "watch-chapters", label: `Chapters ${production.chapters.length}` }] : []),
+    ...(playableParts > 1 ? [{ id: "watch-parts", label: `Parts ${playableParts}` }] : []),
+    { id: "watch-comments", label: "Comments" },
+  ];
+  const jumpTo = (target: string) => {
+    setActiveJump(target);
+    document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
     <div className="page watch-page">
+      <div className="watch-topline">
+        <nav className="watch-crumbs" aria-label="Breadcrumb">
+          <Link href="/">Home</Link>
+          <span aria-hidden="true">/</span>
+          <Link href={section.href}>{section.label}</Link>
+          <span aria-hidden="true">/</span>
+          <span className="current">{production.title}</span>
+        </nav>
+        <span className="watch-status">
+          <Icon name={production.status === "PUBLISHED" ? "check" : "eye"} size={13} />
+          {production.status === "PUBLISHED" ? "Published" : production.status.toLowerCase()}
+        </span>
+      </div>
+
       <div className="watch-layout">
         <div className="watch-main">
           {["VIDEO", "DOCUMENTARY", "HIGHLIGHT"].includes(production.type) ? (
@@ -992,55 +1031,111 @@ export function WatchPage({ id }: { id: string }) {
           )}
 
           <header className="watch-head">
-            <h1>{production.title}</h1>
-            <div className="watch-meta">
-              <span>{fmtCount(production.viewCount)} views</span>
-              <span>{fmtDate(production.publishedAt)}</span>
-              <span className="category-chip">{production.category}</span>
-              <span className="badge">{typeLabel(production.type)}</span>
-              {production.docLength && <span className="badge">{production.docLength === "LONG" ? "Long documentary" : "Short documentary"}</span>}
+            <div className="watch-title-row">
+              <div className="watch-title-copy">
+                <div className="watch-kicker">
+                  <span className="category-chip">{production.category}</span>
+                  <span className="badge">{typeLabel(production.type)}</span>
+                </div>
+                <h1>{production.title}</h1>
+                <div className="watch-meta">
+                  <span>{fmtCount(production.viewCount)} views</span>
+                  <span aria-hidden="true">•</span>
+                  <span>{fmtDate(production.publishedAt)}</span>
+                  {production.duration ? <><span aria-hidden="true">•</span><span>{fmtDuration(production.duration)}</span></> : null}
+                </div>
+              </div>
+              <div className="watch-actions">
+                <LikeButton production={production as Item} initialLiked={data.liked} />
+                <ShareButton production={production as Item} />
+                {production.downloadAllowed && (
+                  <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)}><Icon name="download" size={18} /> Download</button>
+                )}
+                <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)}><Icon name="image" size={18} /> Info</button>
+                {user?.role === "OWNER" && <Link href="/studio/content" className="action-btn"><Icon name="edit" size={18} /> Edit</Link>}
+              </div>
             </div>
-            <div className="watch-actions">
-              <LikeButton production={production as Item} initialLiked={data.liked} />
-              <ShareButton production={production as Item} />
-              {production.downloadAllowed && (
-                <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)}><Icon name="download" size={18} /> Request download</button>
-              )}
-              <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)}><Icon name="image" size={18} /> Info</button>
-              {user?.role === "OWNER" && <Link href="/studio/content" className="action-btn"><Icon name="edit" size={18} /> Edit</Link>}
+
+            <div className="watch-channel">
+              <span className="owner-avatar watch-avatar"><span>G</span></span>
+              <div className="watch-channel-copy">
+                <strong>GAD&apos;S PROJECT</strong>
+                <p className="muted small">Ishimwe Fabrice</p>
+              </div>
+              <div className="watch-channel-actions">
+                <Link href="/portfolio" className="btn">Portfolio</Link>
+              </div>
             </div>
           </header>
 
-          <div className="description-card">
-            <div className="owner-line-row">
-              <span className="owner-avatar"><span>G</span></span>
-              <div>
-                <strong>GAD&apos;S PROJECT</strong>
-                <p className="muted small">Published by Ishimwe Fabrice</p>
-              </div>
-              <span className="badge">{production.status === "PUBLISHED" ? "Published" : production.status}</span>
+          <div className="watch-jump" role="tablist" aria-label="Production sections">
+            {jumps.map((jump) => (
+              <button
+                key={jump.id}
+                type="button"
+                role="tab"
+                aria-selected={activeJump === jump.id}
+                className={cx("filter-pill", activeJump === jump.id && "active")}
+                onClick={() => jumpTo(jump.id)}
+              >
+                {jump.label}
+              </button>
+            ))}
+          </div>
+
+          <div id="watch-overview" className="description-card watch-anchor">
+            <div className="description-head">
+              <h2>Description</h2>
             </div>
-            <p className="description-text">{production.description || "No description has been added."}</p>
+            <p className={cx("description-text", longDescription && !expanded && "clamped")}>{description}</p>
+            {longDescription && (
+              <button type="button" className="link-btn" onClick={() => setExpanded((value) => !value)}>
+                {expanded ? "Show less" : "Show more"}
+              </button>
+            )}
             {data.downloadRequest && (
               <p className="muted small">Your download request status: <strong>{data.downloadRequest.status}</strong> · <Link href="/library">View in Library</Link></p>
             )}
           </div>
 
-          <CommentsPanel productionId={production.id} />
+          <div id="watch-comments" className="watch-anchor">
+            <CommentsPanel productionId={production.id} />
+          </div>
         </div>
 
         <aside className="watch-side">
-          <h2>Related productions</h2>
-          {data.related.length === 0 && <p className="muted small">No related published productions yet.</p>}
-          {data.related.map((item) => <ProductionRow key={item.id} item={item as Item} />)}
+          <div className="watch-side-head">
+            <h2><Icon name="play" size={16} /> Up next</h2>
+            <span className="muted small">{data.related.length} related</span>
+          </div>
+          <div className="watch-upnext">
+            {data.related.length === 0 && <p className="muted small">No related published productions yet.</p>}
+            {data.related.slice(0, 8).map((item) => <ProductionRow key={item.id} item={item as Item} />)}
+          </div>
 
-          <div className="side-card">
-            <h3>About GAD&apos;S PROJECT</h3>
-            <p className="muted small">A creative media platform and professional portfolio by Ishimwe Fabrice.</p>
-            <Link href="/portfolio" className="btn wide">Visit portfolio</Link>
+          <div className="side-card watch-about">
+            <h3>Explore</h3>
+            <div className="watch-about-links">
+              <Link href="/highlights">Highlights</Link>
+              <Link href="/images">Photography</Link>
+              <Link href="/audio">Audio</Link>
+              <Link href="/portfolio">Portfolio</Link>
+            </div>
           </div>
         </aside>
       </div>
+
+      {data.related.length > 0 && (
+        <section className="watch-more">
+          <div className="section-head">
+            <h2>More in {production.category}</h2>
+            <Link href={section.href} className="btn">View all</Link>
+          </div>
+          <div className="watch-more-grid">
+            {data.related.slice(0, 3).map((item) => <ProductionCard key={item.id} production={item as Item} />)}
+          </div>
+        </section>
+      )}
 
       {infoOpen && (
         <Modal title="Production information" onClose={() => setInfoOpen(false)} footer={<button className="btn" onClick={() => setInfoOpen(false)}>Close</button>}>

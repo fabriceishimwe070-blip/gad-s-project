@@ -263,6 +263,13 @@ npm run db:seed     # seed owner/theme/portfolio/settings
 npm run db:studio   # Prisma Studio
 ```
 
+### Neon connection notes
+
+- Prisma uses the PostgreSQL URI (`postgresql://...`). The Neon **Data API** URL (`https://...apirest.../rest/v1`) is a separate HTTP API and is **not** a `DATABASE_URL`.
+- If the pooled host is unreachable from your machine, use the **direct** host for `DATABASE_URL` while developing locally. Use the pooled host on Vercel.
+- Add `connect_timeout=30` to the URL if Neon is waking from idle.
+- Neon keeps database rows permanently. Media **files** need Vercel Blob in production; only their metadata and URLs live in Neon.
+
 ---
 
 ## 7. Known limitations (by design, stated honestly)
