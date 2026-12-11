@@ -207,6 +207,13 @@ export async function saveUpload(file: File, kind: keyof typeof MIME_GROUPS): Pr
   const folder = kind === "document" ? "documents" : `${kind}s`;
   const key = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName(file.name)}`;
 
+  // Vercel's filesystem is read-only and ephemeral, so local disk is only a
+  // development fallback. In production require object storage so media is
+  // genuinely persistent instead of silently disappearing on the next deploy.
+  if (storageMode() === "local" && process.env.NODE_ENV === "production") {
+    throw new Error("Uploads need persistent storage: add BLOB_READ_WRITE_TOKEN to this deployment's environment variables.");
+  }
+
   if (storageMode() === "blob") {
     const blob = await put(key, file, {
       access: "public",
