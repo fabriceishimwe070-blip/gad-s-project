@@ -1,10 +1,10 @@
 # GAD'S PROJECT
 
-A cinematic media and professional-identity platform for **Ishimwe Fabrice**: a YouTube-style feed, highlights, videos and documentaries, an image gallery, audio + a persistent music player, live events, a portfolio, a creator studio, and an email-verified recommendation/download workflow.
+A cinematic media and professional-identity platform for **Ishimwe Fabrice**: a YouTube-style feed, highlights, videos and documentaries, an image gallery, audio + a persistent music player, live events, a portfolio, a creator studio, and viewer accounts with personalized recommendations and download approvals.
 
 Built with **Next.js 15 + React 19 + TypeScript + CSS + Prisma + Neon PostgreSQL**, deployable on **Vercel**. No PHP. Media binaries never live in PostgreSQL — only metadata and object-storage references.
 
-> **Status:** the code type-checks and produces a production build locally. Database migrations, email delivery and the Vercel deployment have **not** been executed here because no Neon/Resend/Vercel credentials were supplied. Follow the steps below with your own accounts before claiming the site is live.
+> **Status:** the schema and seed have been executed against Neon, the production build passes, and owner + viewer sign-in were verified locally. The Vercel deployment itself has **not** been executed here. Follow the steps below with your own Vercel project before claiming the site is live.
 
 ---
 
@@ -31,7 +31,7 @@ This project is deliberately kept to **20 project files or fewer** (source + con
 | 15 | `src/components/Portfolio.tsx` | portfolio view and owner editor |
 | 16 | `src/components/Studio.tsx` | auth, creator studio, admin |
 | 17 | `src/lib/db.ts` | Prisma helpers, storage, recommendations |
-| 18 | `src/lib/auth.ts` | sessions, codes, tokens, guards, email |
+| 18 | `src/lib/auth.ts` | sessions, tokens, guards, password hashing |
 | 19 | `src/lib/client.ts` | shared types and browser API helpers |
 | 20 | `README.md` | this document |
 
@@ -46,8 +46,7 @@ Because the 20-file cap leaves no room for a `prisma/migrations/` directory (eac
 - A free **Neon** account and project
 - A **Vercel** account (for deployment)
 - Optional but required for production features:
-  - Vercel **Blob** store token (media uploads)
-  - **Resend**-compatible email API key (verification / approval emails)
+  - Vercel **Blob** store token (large/persistent media uploads)
   - A livestreaming provider playback URL (Mux, Cloudflare Stream, etc.)
 
 ---
@@ -83,11 +82,9 @@ OWNER_PASSWORD="choose-a-strong-password"
 OWNER_NAME="Ishimwe Fabrice"
 NEXT_PUBLIC_SITE_URL="http://localhost:3000"
 BLOB_READ_WRITE_TOKEN=""
-EMAIL_SERVICE_API_KEY=""
-EMAIL_FROM="GAD'S PROJECT <no-reply@yourdomain.com>"
 STREAMING_SERVICE_KEY=""
 STREAMING_PLAYBACK_URL=""
-MAX_UPLOAD_MB="4"
+MAX_UPLOAD_MB="10240"
 ```
 
 Generate `AUTH_SECRET` with:
@@ -148,11 +145,12 @@ npm run dev
 Open <http://localhost:3000>.
 
 - Sign in as owner at `/login` using `OWNER_EMAIL` + `OWNER_PASSWORD`.
+- Viewers create their own email + password account on the same `/login` page. No verification email is sent.
 - Studio: `/studio` — dashboard, `/studio/upload`, `/studio/content`, `/studio/requests`, `/studio/comments`, `/studio/live`, `/studio/portfolio`.
 - Admin: `/admin`, settings: `/settings`.
 - Public routes: `/`, `/highlights`, `/videos`, `/documentaries`, `/images`, `/audio`, `/live`, `/portfolio`, `/watch/<id>`, `/library`, `/personalize`, `/search`.
 
-Local media uploads without a Blob token go to `public/uploads/` (git-ignored, development only, max `MAX_UPLOAD_MB`).
+Local media uploads without a Blob token go to `public/uploads/` (git-ignored, local machine only, max `MAX_UPLOAD_MB`). Files are streamed to disk, so large videos are not buffered in memory. With a Blob token, uploads go directly to Vercel Blob in resumable chunks (up to 100 GB per file).
 
 ### G. Configure production services
 
@@ -163,12 +161,10 @@ Local media uploads without a Blob token go to `public/uploads/` (git-ignored, d
 3. Set `BLOB_READ_WRITE_TOKEN` in Vercel env vars (and in `.env` if you want Blob locally).
 4. Without this token, production uploads above the 4 MB serverless limit cannot work; Vercel's filesystem is not persistent.
 
-**Email (required in production for verification codes and download approvals):**
+**Email (not required):**
 
-1. Create a **Resend** account and verify your sending domain.
-2. Create an API key and set `EMAIL_SERVICE_API_KEY`.
-3. Set `EMAIL_FROM` to an address on the verified domain.
-4. In local development without a key, the API returns `devCode` in the response so you can test; in production, unconfigured email fails clearly instead of pretending to send.
+- The site sends **no email** and has no verification codes. Viewer accounts use an email + password that you create directly in the app.
+- The owner password is reset by editing `OWNER_PASSWORD` in `.env` and running `npm run db:seed`.
 
 **Livestreaming (optional):**
 
@@ -204,11 +200,9 @@ Local media uploads without a Blob token go to `public/uploads/` (git-ignored, d
    | `OWNER_NAME` | `Ishimwe Fabrice` |
    | `NEXT_PUBLIC_SITE_URL` | `https://<your-project>.vercel.app` (update after first deploy if needed) |
    | `BLOB_READ_WRITE_TOKEN` | Vercel Blob token |
-   | `EMAIL_SERVICE_API_KEY` | Resend key |
-   | `EMAIL_FROM` | verified sender |
    | `STREAMING_SERVICE_KEY` | optional |
    | `STREAMING_PLAYBACK_URL` | optional |
-   | `MAX_UPLOAD_MB` | `4` (or a safe serverless value) |
+   | `MAX_UPLOAD_MB` | `10240` (local disk only; Blob uploads are not limited by this) |
 
 7. Deploy. Add the production domain to Neon if you restrict connections (Neon allows TLS by default).
 8. Run the schema push **once** from your machine against production Neon (Vercel build does not push schema):
@@ -220,9 +214,9 @@ Local media uploads without a Blob token go to `public/uploads/` (git-ignored, d
 
    Use the production values in `.env` for this step, or pass a temporary env. After creation you can restore local values.
 9. Redeploy after changing `NEXT_PUBLIC_SITE_URL`, because `NEXT_PUBLIC_*` values are baked at build time.
-10. Test on the deployed URL: owner login, upload a small image, publish, comment/like with a second email, request a download, approve it, open the download link.
+10. Test on the deployed URL: owner login, viewer registration, upload a small image, publish, comment/like with the viewer account, request a download, approve it, open the download link from the Library.
 
-> **Honest limitation:** `BLOB_READ_WRITE_TOKEN`, `DATABASE_URL`, email, and Vercel project must be provided by you. No deployment is claimed as working until these steps are executed and tested.
+> **Honest limitation:** `BLOB_READ_WRITE_TOKEN`, `DATABASE_URL` and the Vercel project must be provided by you. No deployment is claimed as working until these steps are executed and tested.
 
 ---
 
@@ -232,11 +226,11 @@ Local media uploads without a Blob token go to `public/uploads/` (git-ignored, d
 - **Watch page** with parts/episodes, chapters, captions URL, likes, comments (with owner moderation), view tracking and recommendations.
 - **Portfolio** with published/draft content, image masks (circle, square, rounded, portrait, heart, arch), audio section and owner-only editor.
 - **Creator studio**: uploads, content manager (draft/published/scheduled/archived), reordering, parts, chapters, live events, comments, download requests.
-- **Download approval workflow**: verified viewer requests → owner approves → signed 24-hour token → email link → redirect to object storage.
-- **Personalization**: verified-email visitors choose interests; recommendations are DB-backed and never invent productions; opt-out and history clearing supported.
+- **Download approval workflow**: signed-in viewer requests → owner approves → signed 24-hour token → link appears in the viewer's Library → redirect to object storage.
+- **Personalization**: signed-in viewers choose interests; recommendations are DB-backed and never invent productions; opt-out and history clearing supported.
 - **Theming**: colors, fonts, glow, mouse trail, marquee, sidebar/music settings stored in the database.
 - **Notifications / activity log / admin** for the owner.
-- **Security**: bcrypt owner passwords, passwordless 6-digit visitor codes, HMAC-signed sessions and download tokens, `SameSite=Lax` cookies, server-side owner guards on every owner action, origin checks, rate limits, security headers.
+- **Security**: bcrypt passwords for owner and viewers, HMAC-signed sessions and download tokens, `SameSite=Lax` cookies, server-side owner guards on every owner action, origin checks, rate limits, security headers.
 - **Scheduled publishing**: due scheduled productions are released when the API is used.
 
 ---
@@ -277,7 +271,7 @@ npm run db:studio   # Prisma Studio
 - **No migrations folder** because of the 20-file cap; schema changes use `db push`. Back up Neon before changing a live schema.
 - **No built-in transcoding/HLS packaging.** Uploaded files are served as-is. For adaptive streaming, upload an HLS/DASH URL from an external provider.
 - **No RTMP ingest.** Live playback requires a provider URL; browser capture is preview-only.
-- **Email in production needs Resend (or compatible) configuration.** Development returns codes directly in the API response.
+- **No email is sent.** There are no verification or reset codes. Viewers register with email + password; the owner password is reset through `.env` + `npm run db:seed`.
 - **Vercel filesystem is not persistent.** Production uploads require Vercel Blob.
 - **No automated test suite** in this file budget; verification is typecheck + production build + manual flows.
 
@@ -295,12 +289,11 @@ npm run db:studio   # Prisma Studio
 - [ ] `npm run typecheck` and `npm run build` pass.
 - [ ] Owner can sign in at `/login`.
 - [ ] Owner can upload and publish a production.
-- [ ] Visitor flow works: code verification, like/comment, personalized recommendations.
-- [ ] Download request → approval → 24-hour link → stored file works.
+- [ ] Visitor flow works: viewer sign-up/sign-in, like/comment, personalized recommendations.
+- [ ] Download request → approval → 24-hour link in the Library → stored file works.
 - [ ] Vercel project imported; all environment variables set.
 - [ ] `NEXT_PUBLIC_SITE_URL` matches the production domain.
 - [ ] `BLOB_READ_WRITE_TOKEN` configured for production uploads.
-- [ ] Email provider configured and a real code email received.
 - [ ] Production schema pushed and seeded once.
 - [ ] No secrets in GitHub (`git status` clean of `.env`).
 - [ ] Deployed site tested end-to-end.

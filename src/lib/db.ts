@@ -1,14 +1,17 @@
 /**
  * GAD'S PROJECT - server data layer.
  * Prisma client, theme, storage, notifications, activity logs and the
- * email-verified personalized recommendation engine.
+ * personalized recommendation engine.
  *
  * This file is server-only. Never import it from a client component.
  */
 import { PrismaClient, Prisma, NotificationType } from "@prisma/client";
 import { put } from "@vercel/blob";
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import path from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
@@ -182,16 +185,69 @@ const MIME_GROUPS: Record<string, RegExp[]> = {
   document: [/^application\/pdf$/, /^image\//],
 };
 
+const EXTENSION_MIME: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/x-m4v",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".ogv": "video/ogg",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".flac": "audio/flac",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".avif": "image/avif",
+  ".pdf": "application/pdf",
+};
+
+function resolvedMime(name: string, type: string): string {
+  if (type && type !== "application/octet-stream") return type;
+  return EXTENSION_MIME[path.extname(name).toLowerCase()] || type || "application/octet-stream";
+}
+
+export function mimeForName(name: string): string {
+  return resolvedMime(name, "");
+}
+
+// Inline SVG can run script on our own origin, so it is never accepted as media.
+function unsafeType(mime: string): boolean {
+  return mime === "image/svg+xml";
+}
+
+export function uploadLimitMb(): number {
+  const value = Number(process.env.MAX_UPLOAD_MB || 10240);
+  return Number.isFinite(value) && value > 0 ? value : 10240;
+}
+
+/** Local disk works for `next dev` / `next start` on a real machine, but never on Vercel. */
+function localDiskPersistent(): boolean {
+  return !process.env.VERCEL;
+}
+
 export function validateFile(file: File, kind: keyof typeof MIME_GROUPS): string | null {
   if (!file || file.size === 0) return "No file selected.";
-  const limitMb = Number(process.env.MAX_UPLOAD_MB || 4);
+  const limitMb = uploadLimitMb();
   if (storageMode() === "local" && file.size > limitMb * 1024 * 1024) {
-    return `This local upload endpoint accepts up to ${limitMb} MB. Configure BLOB_READ_WRITE_TOKEN for large resumable uploads.`;
+    return `This upload endpoint accepts up to ${limitMb} MB. Raise MAX_UPLOAD_MB or configure BLOB_READ_WRITE_TOKEN for object storage.`;
   }
   const patterns = MIME_GROUPS[kind] || [];
-  if (!patterns.some((re) => re.test(file.type))) {
-    return `Unsupported file type: ${file.type || "unknown"}.`;
+  const type = resolvedMime(file.name, file.type);
+  if (unsafeType(type) || !patterns.some((re) => re.test(type))) {
+    return `Unsupported file type: ${type || "unknown"}.`;
   }
+  return null;
+}
+
+function validateMeta(name: string, type: string, kind: keyof typeof MIME_GROUPS): string | null {
+  const patterns = MIME_GROUPS[kind] || [];
+  const mime = resolvedMime(name, type);
+  if (unsafeType(mime) || !patterns.some((re) => re.test(mime))) return `Unsupported file type: ${mime || "unknown"}.`;
   return null;
 }
 
@@ -207,10 +263,10 @@ export async function saveUpload(file: File, kind: keyof typeof MIME_GROUPS): Pr
   const folder = kind === "document" ? "documents" : `${kind}s`;
   const key = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName(file.name)}`;
 
-  // Vercel's filesystem is read-only and ephemeral, so local disk is only a
-  // development fallback. In production require object storage so media is
-  // genuinely persistent instead of silently disappearing on the next deploy.
-  if (storageMode() === "local" && process.env.NODE_ENV === "production") {
+  // Vercel's filesystem is read-only and ephemeral, so local disk only works
+  // when running the app on your own machine. On Vercel, require object storage
+  // so media is genuinely persistent instead of silently disappearing.
+  if (storageMode() === "local" && !localDiskPersistent()) {
     throw new Error("Uploads need persistent storage: add BLOB_READ_WRITE_TOKEN to this deployment's environment variables.");
   }
 
@@ -228,7 +284,56 @@ export async function saveUpload(file: File, kind: keyof typeof MIME_GROUPS): Pr
   await fs.mkdir(dir, { recursive: true });
   const filename = path.basename(key);
   await fs.writeFile(path.join(dir, filename), Buffer.from(await file.arrayBuffer()));
-  return { url: `/uploads/${folder}/${filename}`, key };
+  return { url: `/api/media/${folder}/${filename}`, key };
+}
+
+/**
+ * Stream a raw request body to local disk. This is what makes multi-gigabyte
+ * videos possible without buffering the whole file in memory, both in
+ * development and in `next start` on your own machine. On Vercel, uploads use
+ * Vercel Blob client uploads instead.
+ */
+export async function saveUploadStream(
+  body: ReadableStream<Uint8Array>,
+  meta: { name: string; type: string; kind: keyof typeof MIME_GROUPS }
+): Promise<{ url: string; key: string; size: number }> {
+  if (storageMode() === "blob") {
+    throw new Error("Use the Blob client upload for object storage.");
+  }
+  if (!localDiskPersistent()) {
+    throw new Error("Uploads need persistent storage: add BLOB_READ_WRITE_TOKEN to this deployment's environment variables.");
+  }
+  const invalid = validateMeta(meta.name, meta.type, meta.kind);
+  if (invalid) throw new Error(invalid);
+
+  const folder = meta.kind === "document" ? "documents" : `${meta.kind}s`;
+  const key = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName(meta.name)}`;
+  const dir = path.join(process.cwd(), "public", "uploads", folder);
+  await fs.mkdir(dir, { recursive: true });
+  const filename = path.basename(key);
+  const target = path.join(dir, filename);
+
+  const limit = uploadLimitMb() * 1024 * 1024;
+  let size = 0;
+  const counter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      size += chunk.length;
+      if (size > limit) {
+        callback(new Error(`File is larger than ${uploadLimitMb()} MB. Raise MAX_UPLOAD_MB or configure BLOB_READ_WRITE_TOKEN.`));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+
+  try {
+    await pipeline(Readable.fromWeb(body as never), counter, fsSync.createWriteStream(target));
+  } catch (error) {
+    await fs.rm(target, { force: true }).catch(() => undefined);
+    throw error;
+  }
+
+  return { url: `/api/media/${folder}/${filename}`, key, size };
 }
 
 /* ----------------------------------------------------------------------------
@@ -293,16 +398,14 @@ function popularityScore(item: ProductionCard): number {
 }
 
 export async function personalizedRecommendations(userId: string): Promise<{
-  requiresVerification: boolean;
   optedOut: boolean;
   sections: RecSection[];
 }> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { emailVerified: true, personalizationOptOut: true },
+    select: { personalizationOptOut: true },
   });
-  if (!user) return { requiresVerification: true, optedOut: false, sections: [] };
-  if (!user.emailVerified) return { requiresVerification: true, optedOut: false, sections: [] };
+  if (!user) return { optedOut: false, sections: [] };
 
   const [interests, recentViews, latestView] = await Promise.all([
     prisma.viewerInterest.findMany({ where: { userId }, orderBy: { weight: "desc" }, take: 12 }),
@@ -327,7 +430,6 @@ export async function personalizedRecommendations(userId: string): Promise<{
       select: CARD_SELECT,
     });
     return {
-      requiresVerification: false,
       optedOut: true,
       sections: latest.length
         ? [{ key: "latest", title: "Latest Productions", reason: "Personalization is disabled, so these are the newest published productions.", items: latest }]
@@ -442,7 +544,6 @@ export async function personalizedRecommendations(userId: string): Promise<{
   });
 
   return {
-    requiresVerification: false,
     optedOut: false,
     sections: sections.filter((section) => section.items.length > 0),
   };

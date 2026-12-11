@@ -12,6 +12,11 @@ const nextConfig: NextConfig = {
       { protocol: "http", hostname: "localhost" },
     ],
   },
+  async rewrites() {
+    // Older local upload URLs keep working; files are streamed by the API so
+    // range requests (video seeking) work on any host.
+    return [{ source: "/uploads/:path*", destination: "/api/media/:path*" }];
+  },
   async headers() {
     return [
       {

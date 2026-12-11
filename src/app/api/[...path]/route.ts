@@ -6,6 +6,10 @@
 import { NextRequest } from "next/server";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { Prisma, MediaType, CommentStatus } from "@prisma/client";
+import fs from "node:fs/promises";
+import fsSync from "node:fs";
+import path from "node:path";
+import { Readable } from "node:stream";
 import {
   prisma,
   CARD_SELECT,
@@ -15,30 +19,28 @@ import {
   notifyOwner,
   logActivity,
   saveUpload,
+  saveUploadStream,
   storageMode,
+  uploadLimitMb,
   validateFile,
   uniqueSlug,
   clampInt,
   normalizeTheme,
+  mimeForName,
 } from "@/lib/db";
 import {
   getCurrentUser,
   requireOwner,
-  requireVerifiedViewer,
+  requireViewer,
   createSession,
   destroySession,
   normalizeEmail,
   isValidEmail,
   hashPassword,
   verifyPassword,
-  issueCode,
-  consumeCode,
-  sendCodeEmail,
-  sendEmail,
   rateLimit,
   clientIp,
   assertSameOrigin,
-  baseUrl,
   safeUser,
   createDownloadLinkToken,
   verifyDownloadLinkToken,
@@ -184,7 +186,7 @@ async function contentDetail(id: string, user: SessionUser | null) {
 async function homeData(user: SessionUser | null) {
   await releaseScheduled();
   const personalized =
-    user && user.role === "VISITOR" && user.emailVerified ? await personalizedRecommendations(user.id) : null;
+    user && user.role === "VISITOR" ? await personalizedRecommendations(user.id) : null;
 
   const [latest, trending, documentaries, highlights, photography, audio, featured] = await Promise.all([
     prisma.production.findMany({ where: { status: "PUBLISHED" }, select: CARD_SELECT, orderBy: [{ publishedAt: "desc" }], take: 18 }),
@@ -230,7 +232,6 @@ async function homeData(user: SessionUser | null) {
     sections,
     featured,
     personalized: Boolean(personalized?.sections.length),
-    requiresVerification: Boolean(user) && !user?.emailVerified,
     optedOut: Boolean(personalized?.optedOut),
   });
 }
@@ -284,7 +285,8 @@ async function blobUpload(request: NextRequest, owner: SessionUser) {
     request,
     onBeforeGenerateToken: async () => ({
       allowedContentTypes: ["video/*", "image/*", "audio/*", "application/pdf"],
-      maximumSizeInBytes: 5 * 1024 * 1024 * 1024,
+      // 100 GB per file with multipart upload. Vercel Blob supports up to 5 TB.
+      maximumSizeInBytes: 100 * 1024 * 1024 * 1024,
       addRandomSuffix: true,
       tokenPayload: JSON.stringify({ userId: owner.id }),
     }),
@@ -295,6 +297,60 @@ async function blobUpload(request: NextRequest, owner: SessionUser) {
   return json(result);
 }
 
+/* ----------------------- local disk media (dev / self-host) ----------------------- */
+
+const MEDIA_DIRS = new Set(["videos", "images", "audios", "documents"]);
+
+/**
+ * Stream uploaded files from public/uploads with HTTP range support so large
+ * videos can be scrubbed and paused. On Vercel the client uploads to Blob and
+ * these URLs are never used; /uploads/* is rewritten here for older records.
+ */
+async function serveLocalMedia(request: NextRequest, segments: string[], headOnly: boolean): Promise<Response> {
+  if (segments.length !== 2 || !MEDIA_DIRS.has(segments[0])) fail("Media not found.", 404);
+  const [folder, rawName] = segments;
+  const name = path.basename(rawName);
+  if (!name || name !== rawName) fail("Media not found.", 404);
+
+  const filePath = path.join(process.cwd(), "public", "uploads", folder, name);
+  const stat = await fs.stat(filePath).catch(() => null);
+  if (!stat || !stat.isFile()) fail("Media not found.", 404);
+
+  const total = stat.size;
+  const headers: Record<string, string> = {
+    "Content-Type": mimeForName(name),
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
+  };
+
+  const range = request.headers.get("range");
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (match) {
+      let start = match[1] ? Number(match[1]) : 0;
+      let end = match[2] ? Number(match[2]) : total - 1;
+      if (!match[1] && match[2]) {
+        start = Math.max(0, total - Number(match[2]));
+        end = total - 1;
+      }
+      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= total) {
+        return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${total}` } });
+      }
+      end = Math.min(end, total - 1);
+      const length = end - start + 1;
+      const partial = { ...headers, "Content-Length": String(length), "Content-Range": `bytes ${start}-${end}/${total}` };
+      if (headOnly) return new Response(null, { status: 206, headers: partial });
+      const stream = fsSync.createReadStream(filePath, { start, end });
+      return new Response(Readable.toWeb(stream) as ReadableStream, { status: 206, headers: partial });
+    }
+  }
+
+  const full = { ...headers, "Content-Length": String(total) };
+  if (headOnly) return new Response(null, { status: 200, headers: full });
+  return new Response(Readable.toWeb(fsSync.createReadStream(filePath)) as ReadableStream, { status: 200, headers: full });
+}
+
 async function handle(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
   const { path = [] } = await context.params;
   const route = path.join("/");
@@ -303,6 +359,10 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
 
   if (!["GET", "HEAD", "OPTIONS"].includes(method) && !assertSameOrigin(request)) {
     fail("Cross-origin request rejected.", 403);
+  }
+
+  if ((method === "GET" || method === "HEAD") && path[0] === "media") {
+    return serveLocalMedia(request, path.slice(1), method === "HEAD");
   }
 
   const user = await getCurrentUser();
@@ -330,9 +390,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       unread,
       config: {
         storage: storageMode(),
-        emailConfigured: Boolean(process.env.EMAIL_SERVICE_API_KEY),
         streamingConfigured: Boolean(process.env.STREAMING_SERVICE_KEY || process.env.STREAMING_PLAYBACK_URL),
-        maxUploadMb: Number(process.env.MAX_UPLOAD_MB || 4),
+        maxUploadMb: uploadLimitMb(),
         site: site?.value || { name: "GAD'S PROJECT", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
         portfolioPublished: Boolean((portfolio?.value as Record<string, unknown> | null)?.published),
       },
@@ -346,7 +405,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   }
   if (method === "GET" && route === "home") return homeData(user);
   if (method === "GET" && route === "recommendations") {
-    if (!user) return json({ requiresVerification: true, optedOut: false, sections: [] });
+    if (!user) return json({ optedOut: false, sections: [] });
     return json(await personalizedRecommendations(user.id));
   }
   if (method === "GET" && route === "content") return listContent(request, user);
@@ -440,54 +499,22 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     return json({ ok: true });
   }
 
-  if (method === "POST" && route === "auth/request-code") {
-    const body = await readJson<{ email?: string; purpose?: string }>(request);
+  if (method === "POST" && route === "auth/register") {
+    if (!rateLimit(`register:${ip}`, 6, 60 * 60_000)) fail("Too many accounts created from this network. Try again later.", 429);
+    const body = await readJson<{ email?: string; password?: string; name?: string }>(request);
     const email = normalizeEmail(body.email);
-    const purpose = body.purpose === "reset" ? "reset" : "login";
-    if (!isValidEmail(email)) fail("Enter a valid email address.");
-    if (!rateLimit(`code:${ip}:${email}`, 5, 10 * 60_000)) fail("Too many verification requests. Try again later.", 429);
-    if (purpose === "reset") {
-      const existing = await prisma.user.findUnique({ where: { email } });
-      if (!existing) fail("No account uses that email.", 404);
-    }
-    const code = await issueCode(email, purpose);
-    const mail = await sendCodeEmail(email, code, purpose);
-    if (!mail.sent && !mail.devCode) fail(mail.error || "Verification email could not be sent.", 503);
-    return json({ ok: true, sent: mail.sent, devCode: mail.devCode });
-  }
-
-  if (method === "POST" && route === "auth/verify-code") {
-    if (!rateLimit(`verify:${ip}`, 20, 10 * 60_000)) fail("Too many attempts. Try again later.", 429);
-    const body = await readJson<{ email?: string; code?: string; name?: string }>(request);
-    const email = normalizeEmail(body.email);
-    const code = str(body.code, 10);
-    if (!isValidEmail(email) || !/^\d{6}$/.test(code)) fail("Enter the 6-digit code sent to your email.");
-    const valid = await consumeCode(email, code, "login");
-    if (!valid) fail("The verification code is invalid or expired.", 401);
+    const password = typeof body.password === "string" ? body.password : "";
     const name = str(body.name, 80) || null;
-    const account = await prisma.user.upsert({
-      where: { email },
-      update: { emailVerified: true, ...(name ? { name } : {}) },
-      create: { email, name, emailVerified: true, role: "VISITOR" },
+    if (!isValidEmail(email)) fail("Enter a valid email address.");
+    if (password.length < 10) fail("Choose a password with at least 10 characters.");
+    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (existing) fail("An account with that email already exists. Sign in instead.", 409);
+    const account = await prisma.user.create({
+      data: { email, name, passwordHash: await hashPassword(password), role: "VISITOR", emailVerified: true },
     });
     await createSession(account.id);
-    await logActivity("viewer.verified", "Email verified viewer signed in", account);
-    return json({ user: safeUser({ ...account } as SessionUser) });
-  }
-
-  if (method === "POST" && route === "auth/reset") {
-    const body = await readJson<{ email?: string; code?: string; password?: string }>(request);
-    const email = normalizeEmail(body.email);
-    const code = str(body.code, 10);
-    const password = typeof body.password === "string" ? body.password : "";
-    if (!isValidEmail(email) || !/^\d{6}$/.test(code)) fail("Enter your email and the 6-digit code.");
-    if (password.length < 10) fail("Choose a password with at least 10 characters.");
-    const valid = await consumeCode(email, code, "reset");
-    if (!valid) fail("The reset code is invalid or expired.", 401);
-    const updated = await prisma.user.update({ where: { email }, data: { passwordHash: await hashPassword(password), emailVerified: true } });
-    await prisma.session.deleteMany({ where: { userId: updated.id } });
-    await logActivity("password.reset", "Password reset with email code", updated);
-    return json({ ok: true });
+    await logActivity("viewer.registered", "Viewer created an account", account);
+    return json({ user: safeUser(account as SessionUser) });
   }
 
   if (method === "PATCH" && route === "auth/profile") {
@@ -531,8 +558,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   }
 
   if (method === "POST" && route === "like") {
-    const viewer = await requireVerifiedViewer();
-    if (!viewer) fail("Verify your email to like productions.", 401);
+    const viewer = await requireViewer();
+    if (!viewer) fail("Sign in to like productions.", 401);
     const body = await readJson<{ productionId?: string }>(request);
     const productionId = str(body.productionId, 40);
     const production = await prisma.production.findUnique({ where: { id: productionId }, select: { id: true, category: true, likeCount: true, title: true } });
@@ -560,8 +587,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   }
 
   if (method === "POST" && route === "comments") {
-    const viewer = await requireVerifiedViewer();
-    if (!viewer) fail("Verify your email to comment.", 401);
+    const viewer = await requireViewer();
+    if (!viewer) fail("Sign in to comment.", 401);
     if (!rateLimit(`comment:${viewer.id}`, 6, 60_000)) fail("You are commenting too quickly.", 429);
     const body = await readJson<{ productionId?: string; body?: string }>(request);
     const productionId = str(body.productionId, 40);
@@ -574,7 +601,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       include: { user: { select: { id: true, name: true } } },
     });
     await prisma.production.update({ where: { id: productionId }, data: { commentCount: { increment: 1 } } });
-    await notifyOwner("COMMENT", "New comment", `${viewer.name || "A verified viewer"} commented on “${production.title}”.`, `/watch/${production.id}`);
+    await notifyOwner("COMMENT", "New comment", `${viewer.name || viewer.email} commented on "${production.title}".`, `/watch/${production.id}`);
     return json({ comment });
   }
 
@@ -611,13 +638,12 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
 
   /* ------------------------------- downloads ------------------------------- */
   if (method === "POST" && route === "downloads/request") {
-    const viewer = await requireVerifiedViewer();
-    if (!viewer) return json({ error: "Verify your email address before requesting a download.", requiresVerification: true }, 401);
+    const viewer = await requireViewer();
+    if (!viewer) return json({ error: "Sign in before requesting a download." }, 401);
     if (!rateLimit(`dlreq:${viewer.id}`, 8, 60 * 60_000)) fail("Too many download requests. Try again later.", 429);
-    const body = await readJson<{ productionId?: string; email?: string; note?: string }>(request);
+    const body = await readJson<{ productionId?: string; note?: string }>(request);
     const productionId = str(body.productionId, 40);
-    const email = normalizeEmail(body.email || viewer.email);
-    if (email !== viewer.email) fail("Use the verified email address of your account.");
+    const email = viewer.email;
     const production = await prisma.production.findUnique({ where: { id: productionId }, select: { id: true, title: true, downloadAllowed: true, status: true } });
     if (!production || production.status !== "PUBLISHED") fail("Production not found.", 404);
     if (!production.downloadAllowed) fail("The owner has not enabled downloads for this production.", 403);
@@ -684,12 +710,6 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         where: { id },
         data: { status: "APPROVED", decidedAt: new Date(), decidedById: owner.id, tokenExpiresAt: expiresAt, tokenHash: sha256(token), note: str(body.note, 500) || null },
       });
-      const link = `${baseUrl(request)}/api/download?token=${encodeURIComponent(token)}`;
-      await sendEmail(
-        existing.email,
-        `Download approved: ${existing.production.title}`,
-        `<p>Your download request for <strong>${escapeHtml(existing.production.title)}</strong> was approved.</p><p><a href="${link}">Download (valid for 24 hours)</a></p>`
-      ).catch(() => undefined);
     } else {
       await prisma.downloadRequest.update({
         where: { id },
@@ -727,8 +747,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   }
 
   if (method === "PUT" && route === "interests") {
-    const viewer = await requireVerifiedViewer();
-    if (!viewer) fail("Verify your email to manage personalization.", 401);
+    const viewer = await requireViewer();
+    if (!viewer) fail("Sign in to manage personalization.", 401);
     const body = await readJson<{ categories?: string[]; optOut?: boolean }>(request);
     const categories = Array.isArray(body.categories) ? body.categories.map((c) => str(c, 120)).filter(Boolean).slice(0, 30) : [];
     await prisma.$transaction([
@@ -1013,15 +1033,33 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   if (method === "POST" && route === "upload") {
     const owner = await requireOwner();
     if (!owner) fail("Owner access required.", 403);
+    const kind = String(url.searchParams.get("kind") || "").toLowerCase();
+    if (!["video", "image", "audio", "document"].includes(kind)) fail("Invalid upload type.");
+    const typedKind = kind as "video" | "image" | "audio" | "document";
+    const contentType = request.headers.get("content-type") || "";
+
+    // Raw streamed upload (large files). The browser sends the file itself as
+    // the request body so nothing is buffered in memory server-side.
+    if (!contentType.includes("multipart/form-data")) {
+      const name = decodeURIComponent(request.headers.get("x-file-name") || "upload");
+      const type = request.headers.get("x-file-type") || contentType;
+      if (!request.body) fail("No file received.");
+      try {
+        const result = await saveUploadStream(request.body, { name, type, kind: typedKind });
+        await logActivity("upload.saved", `${name} (${Math.round(result.size / 1024)} KB)`, owner);
+        return json(result);
+      } catch (error) {
+        fail(error instanceof Error ? error.message : "Upload failed.", 500);
+      }
+    }
+
     const form = await request.formData();
     const file = form.get("file");
-    const kind = String(form.get("kind") || "");
     if (!(file instanceof File)) fail("No file received.");
-    if (!["video", "image", "audio", "document"].includes(kind)) fail("Invalid upload type.");
-    const invalid = validateFile(file as File, kind as "video" | "image" | "audio" | "document");
+    const invalid = validateFile(file as File, typedKind);
     if (invalid) fail(invalid);
     try {
-      const result = await saveUpload(file as File, kind as "video" | "image" | "audio" | "document");
+      const result = await saveUpload(file as File, typedKind);
       await logActivity("upload.saved", `${file.name} (${Math.round(file.size / 1024)} KB)`, owner);
       return json(result);
     } catch (error) {
@@ -1114,8 +1152,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   }
 
   if (method === "POST" && route === "live/comments") {
-    const viewer = await requireVerifiedViewer();
-    if (!viewer) fail("Verify your email to join the live chat.", 401);
+    const viewer = await requireViewer();
+    if (!viewer) fail("Sign in to join the live chat.", 401);
     if (!rateLimit(`live:${viewer.id}`, 6, 20_000)) fail("Slow down a little.", 429);
     const body = await readJson<{ liveStreamId?: string; body?: string }>(request);
     const liveStreamId = str(body.liveStreamId, 40);
@@ -1191,7 +1229,6 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         database: Boolean(process.env.DATABASE_URL),
         unpooled: Boolean(process.env.DATABASE_URL_UNPOOLED),
         storage: storageMode(),
-        email: Boolean(process.env.EMAIL_SERVICE_API_KEY),
         streaming: Boolean(process.env.STREAMING_SERVICE_KEY || process.env.STREAMING_PLAYBACK_URL),
         auth: Boolean(process.env.AUTH_SECRET),
       },
@@ -1222,7 +1259,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     const owner = await requireOwner();
     if (!owner) fail("Owner access required.", 403);
     const rows = await prisma.user.findMany({
-      select: { id: true, name: true, role: true, emailVerified: true, createdAt: true, _count: { select: { likes: true, comments: true, viewEvents: true } } },
+      select: { id: true, name: true, role: true, createdAt: true, _count: { select: { likes: true, comments: true, viewEvents: true } } },
       orderBy: { createdAt: "desc" },
       take: 200,
     });
@@ -1277,10 +1314,6 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   }
 
   fail(`Unknown endpoint: ${method} /api/${route}`, 404);
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character] as string);
 }
 
 async function route(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {

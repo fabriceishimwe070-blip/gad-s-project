@@ -233,7 +233,7 @@ export type UploadKind = "video" | "image" | "audio" | "document";
 
 /**
  * Upload via Vercel Blob client uploads (large, resumable, direct) when object
- * storage is configured, otherwise through the local small-file endpoint.
+ * storage is configured, otherwise stream the file to local disk in development.
  */
 export async function uploadFile(
   file: File,
@@ -247,13 +247,27 @@ export async function uploadFile(
       access: "public",
       handleUploadUrl: "/api/blob",
       clientPayload: JSON.stringify({ kind }),
+      // Chunked, resumable upload: movies of tens of gigabytes go straight to
+      // Blob storage instead of through a serverless function body limit.
+      multipart: true,
     });
     return { url: blob.url, key: blob.pathname };
   }
-  const form = new FormData();
-  form.set("file", file);
-  form.set("kind", kind);
-  return api<{ url: string; key: string }>("/api/upload", { method: "POST", body: form });
+  const params = new URLSearchParams({ kind });
+  const response = await fetch(`/api/upload?${params.toString()}`, {
+    method: "POST",
+    body: file,
+    headers: {
+      "x-file-name": encodeURIComponent(file.name),
+      "x-file-type": file.type || "application/octet-stream",
+    },
+    credentials: "same-origin",
+  });
+  const data = (await response.json().catch(() => null)) as { url?: string; key?: string; error?: string } | null;
+  if (!response.ok || !data?.url || !data?.key) {
+    throw new Error(data?.error || `Upload failed (${response.status}).`);
+  }
+  return { url: data.url, key: data.key };
 }
 
 export function readFileAsDataUrl(file: File): Promise<string> {

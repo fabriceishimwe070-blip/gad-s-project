@@ -1,5 +1,5 @@
 /**
- * GAD'S PROJECT - authentication, sessions, email verification and tokens.
+ * GAD'S PROJECT - authentication, sessions and tokens.
  * Server-only. Every owner operation is authorized here, never in the UI.
  */
 import { cookies } from "next/headers";
@@ -115,79 +115,8 @@ export async function requireOwner(): Promise<SessionUser | null> {
   return user && user.role === "OWNER" ? user : null;
 }
 
-export async function requireVerifiedViewer(): Promise<SessionUser | null> {
-  const user = await getCurrentUser();
-  return user && user.emailVerified ? user : null;
-}
-
-/* --------------------------- email verification --------------------------- */
-
-export type VerificationPurpose = "login" | "reset" | "download";
-
-export async function issueCode(email: string, purpose: VerificationPurpose): Promise<string> {
-  const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-  await prisma.verificationCode.deleteMany({ where: { email, purpose, usedAt: null } });
-  await prisma.verificationCode.create({ data: { email, purpose, codeHash: hmac(code), expiresAt } });
-  return code;
-}
-
-export async function consumeCode(email: string, code: string, purpose: VerificationPurpose): Promise<boolean> {
-  const normalized = normalizeEmail(email);
-  const row = await prisma.verificationCode.findFirst({
-    where: { email: normalized, purpose, usedAt: null, expiresAt: { gt: new Date() } },
-    orderBy: { createdAt: "desc" },
-  });
-  if (!row) return false;
-  const matches = crypto.timingSafeEqual(Buffer.from(hmac(code.trim())), Buffer.from(row.codeHash));
-  if (!matches) return false;
-  await prisma.verificationCode.update({ where: { id: row.id }, data: { usedAt: new Date() } });
-  return true;
-}
-
-export type MailResult = { sent: boolean; devCode?: string; error?: string };
-
-export async function sendCodeEmail(email: string, code: string, purpose: VerificationPurpose): Promise<MailResult> {
-  const subject =
-    purpose === "reset"
-      ? "Reset your GAD'S PROJECT password"
-      : purpose === "download"
-        ? "Verify your GAD'S PROJECT download request"
-        : "Your GAD'S PROJECT verification code";
-  const html = `
-    <div style="background:#000;color:#fff;padding:32px;font-family:Arial,sans-serif">
-      <h2 style="margin:0 0 8px">GAD'S PROJECT</h2>
-      <p style="color:#a1a1aa">Use the code below. It expires in 10 minutes.</p>
-      <p style="font-size:34px;letter-spacing:10px;color:#22d3ee;font-weight:bold">${code}</p>
-      <p style="color:#71717a;font-size:12px">If you did not request this, ignore this email.</p>
-    </div>`;
-  return sendEmail(email, subject, html, code);
-}
-
-export async function sendEmail(to: string, subject: string, html: string, devCode?: string): Promise<MailResult> {
-  const key = process.env.EMAIL_SERVICE_API_KEY;
-  const from = process.env.EMAIL_FROM || "GAD'S PROJECT <no-reply@example.com>";
-  if (!key) {
-    if (process.env.NODE_ENV === "production") {
-      return { sent: false, error: "Email service is not configured (EMAIL_SERVICE_API_KEY is missing)." };
-    }
-    console.info(`[email:dev] ${subject} -> ${to} ${devCode ? `code=${devCode}` : ""}`);
-    return { sent: false, devCode };
-  }
-  try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], subject, html }),
-    });
-    if (!response.ok) {
-      const text = await response.text();
-      return { sent: false, error: `Email provider error (${response.status}): ${text.slice(0, 200)}` };
-    }
-    return { sent: true };
-  } catch (error) {
-    return { sent: false, error: error instanceof Error ? error.message : "Email failed." };
-  }
+export async function requireViewer(): Promise<SessionUser | null> {
+  return getCurrentUser();
 }
 
 /* --------------------------- secure download links ------------------------ */
@@ -203,7 +132,7 @@ export function hashDownloadToken(token: string): string {
 
 /**
  * Signed, expiring download link token. The raw token is never stored;
- * it can be regenerated from the request id + expiry and verified statelessly.
+ * it can be regenerated from the request id + expiry and checked statelessly.
  */
 export function createDownloadLinkToken(requestId: string, expiresAt: Date): string {
   const payload = Buffer.from(`${requestId}.${expiresAt.getTime()}`, "utf8").toString("base64url");
@@ -258,12 +187,6 @@ export function assertSameOrigin(request: Request): boolean {
   } catch {
     return false;
   }
-}
-
-export function baseUrl(request: Request): string {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (configured) return configured.replace(/\/$/, "");
-  return new URL(request.url).origin;
 }
 
 export function safeUser(user: SessionUser | null) {

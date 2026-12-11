@@ -362,7 +362,6 @@ type HomeData = {
   sections: RecSection[];
   featured: Item | null;
   personalized: boolean;
-  requiresVerification: boolean;
   optedOut: boolean;
 };
 
@@ -405,22 +404,12 @@ export function HomePage() {
         </Link>
       </section>
 
-      {user && !user.emailVerified && (
-        <div className="notice">
-          <Icon name="star" />
-          <div>
-            <strong>Make the homepage yours.</strong>
-            <p>Verify your email to unlock personalized recommendations based on your own interests.</p>
-          </div>
-          <Link href="/login" className="btn btn-neon">Verify email</Link>
-        </div>
-      )}
-      {user?.emailVerified && (
+      {user && (
         <div className="notice subtle">
           <Icon name="star" />
           <div>
             <strong>{data?.personalized ? "Personalized for you" : "Personalized recommendations"}</strong>
-            <p>Recommendations use your verified interests, likes and activity. You control them in Personalization.</p>
+            <p>Recommendations use your interests, likes and activity. You control them in Personalization.</p>
           </div>
           <Link href="/personalize" className="btn">Manage</Link>
         </div>
@@ -592,11 +581,7 @@ export function LikeButton({ production, initialLiked = false, showCount = true 
 
   const toggle = async () => {
     if (!user) {
-      toast("Sign in and verify your email to like productions.", "info");
-      return;
-    }
-    if (!user.emailVerified) {
-      toast("Verify your email before liking.", "info");
+      toast("Sign in to like productions.", "info");
       return;
     }
     if (busy) return;
@@ -694,19 +679,14 @@ export function DownloadDialog({ production, onClose }: { production: Item; onCl
         </div>
       ) : !user ? (
         <div className="stack">
-          <p>Sign in with a verified email to request this download.</p>
-          <Link href={`/login?next=/watch/${production.id}`} className="btn btn-neon">Sign in / verify email</Link>
-        </div>
-      ) : !user.emailVerified ? (
-        <div className="stack">
-          <p>Your email is not verified. Verify it before requesting a download.</p>
-          <Link href="/login" className="btn btn-neon">Verify email</Link>
+          <p>Sign in to request this download.</p>
+          <Link href={`/login?next=/watch/${production.id}`} className="btn btn-neon">Sign in</Link>
         </div>
       ) : (
         <div className="stack">
-          <p className="muted">Your verified email is used for this request. Download permission is separate from viewing permission.</p>
+          <p className="muted">Your account email is used for this request. Download permission is separate from viewing permission.</p>
           <label className="field">
-            <span>Verified email</span>
+            <span>Account email</span>
             <input value={user.email} readOnly />
           </label>
           <label className="field">
@@ -781,15 +761,14 @@ export function CommentsPanel({ productionId, compact }: { productionId: string;
       <div className="section-head small">
         <h3>Comments <span className="muted">({items.length})</span></h3>
       </div>
-      {user?.emailVerified ? (
+      {user ? (
         <form className="comment-form" onSubmit={submit}>
           <textarea value={body} onChange={(event) => setBody(event.target.value)} rows={2} maxLength={2000} placeholder="Add a comment…" aria-label="Write a comment" />
           <button type="submit" className="btn btn-neon" disabled={busy || body.trim().length < 2}>{busy ? "Posting…" : "Comment"}</button>
         </form>
       ) : (
         <p className="comment-login">
-          {user ? "Verify your email to comment." : "Sign in with a verified email to comment."}{" "}
-          <Link href="/login">Verify email</Link>
+          Sign in to comment. <Link href="/login">Sign in</Link>
         </p>
       )}
       {error && <p className="form-error">{error}</p>}
@@ -801,7 +780,7 @@ export function CommentsPanel({ productionId, compact }: { productionId: string;
             <span className="owner-avatar small">{(item.user.name || "V").slice(0, 1).toUpperCase()}</span>
             <div>
               <div className="comment-head">
-                <strong>{item.user.name || "Verified viewer"}</strong>
+                <strong>{item.user.name || "Viewer"}</strong>
                 <small>{fmtDateTime(item.createdAt)}</small>
                 {user?.role === "OWNER" && (
                   <button type="button" className="link-btn danger" onClick={() => hide(item.id)}>Hide</button>
@@ -1532,13 +1511,13 @@ export function LivePage() {
                 </div>
               ))}
             </div>
-            {user?.emailVerified ? (
+            {user ? (
               <form onSubmit={post} className="chat-form">
                 <input value={message} onChange={(event) => setMessage(event.target.value)} maxLength={500} placeholder="Write a message…" aria-label="Live chat message" />
                 <button type="submit" className="btn btn-neon" disabled={busy || !message.trim()}>Send</button>
               </form>
             ) : (
-              <p className="muted small">{user ? "Verify your email to join the chat." : "Sign in with a verified email to join the chat."} <Link href="/login">Verify</Link></p>
+              <p className="muted small">Sign in to join the chat. <Link href="/login">Sign in</Link></p>
             )}
           </aside>
         </div>
@@ -1583,8 +1562,8 @@ export function LibraryPage() {
       <div className="page">
         <EmptyState
           title="Your library"
-          body="Sign in with a verified email to see your likes, viewing history, comments and download requests."
-          action={<Link href="/login" className="btn btn-neon">Sign in / verify email</Link>}
+          body="Sign in to see your likes, viewing history, comments and download requests."
+          action={<Link href="/login" className="btn btn-neon">Sign in</Link>}
         />
       </div>
     );
@@ -1596,7 +1575,7 @@ export function LibraryPage() {
         <div>
           <span className="eyebrow">Library</span>
           <h1>Your activity</h1>
-          <p className="muted">{user.emailVerified ? "Verified viewer account." : "Verify your email to unlock all interactions."} <Link href="/personalize">Personalization settings</Link></p>
+          <p className="muted">Your viewer account. <Link href="/personalize">Personalization settings</Link></p>
         </div>
       </header>
 
@@ -1656,7 +1635,7 @@ export function LibraryPage() {
               <small className="muted">On <Link href={`/watch/${comment.production.id}`}>{comment.production.title}</Link> · {fmtDateTime(comment.createdAt)}</small>
             </div>
           ))}
-          {data && data.comments.length === 0 && <EmptyState title="No comments yet" body="Verified comments you post appear here." />}
+          {data && data.comments.length === 0 && <EmptyState title="No comments yet" body="Comments you post appear here." />}
         </div>
       )}
     </div>
@@ -1676,7 +1655,7 @@ type InterestsData = {
 export function PersonalizePage() {
   const { user, toast, refresh } = useApp();
   const { data, loading, error, reload } = useApiData<InterestsData>(user ? "/api/interests" : null);
-  const recs = useApiData<{ requiresVerification: boolean; optedOut: boolean; sections: RecSection[] }>(user ? "/api/recommendations" : null);
+  const recs = useApiData<{ optedOut: boolean; sections: RecSection[] }>(user ? "/api/recommendations" : null);
   const [selected, setSelected] = useState<string[]>([]);
   const [optOut, setOptOut] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1688,10 +1667,7 @@ export function PersonalizePage() {
   }, [data]);
 
   if (!user) {
-    return <div className="page"><EmptyState title="Personalized recommendations" body="Sign in with a verified email to receive an individual recommendation experience." action={<Link href="/login" className="btn btn-neon">Sign in / verify email</Link>} /></div>;
-  }
-  if (!user.emailVerified) {
-    return <div className="page"><EmptyState title="Verify your email first" body="Unverified visitors cannot access personalized AI recommendations." action={<Link href="/login" className="btn btn-neon">Verify email</Link>} /></div>;
+    return <div className="page"><EmptyState title="Personalized recommendations" body="Sign in to receive an individual recommendation experience." action={<Link href="/login" className="btn btn-neon">Sign in</Link>} /></div>;
   }
 
   const toggleCategory = (category: string) => {
@@ -1738,7 +1714,7 @@ export function PersonalizePage() {
         <Icon name="star" />
         <div>
           <strong>What is collected</strong>
-          <p className="muted small">Your verified email identifies your profile. We store the categories you view, like, search and choose, so recommendations improve. Explicit likes and chosen interests weigh more than a single view. You can clear or disable everything here.</p>
+          <p className="muted small">Your account email identifies your profile. We store the categories you view, like, search and choose, so recommendations improve. Explicit likes and chosen interests weigh more than a single view. You can clear or disable everything here.</p>
         </div>
       </div>
 

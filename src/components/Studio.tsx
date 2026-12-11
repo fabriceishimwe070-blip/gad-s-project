@@ -288,19 +288,15 @@ function StatusBadge({ status }: { status: string }) {
 /* -------------------------------------------------------------------------- */
 
 export function AuthPage() {
-  const { user, refresh, toast, config } = useApp();
+  const { user, refresh, toast } = useApp();
   const router = useRouter();
-  const [mode, setMode] = useState<"login" | "visitor" | "reset">("login");
+  const [mode, setMode] = useState<"owner" | "viewer">("owner");
+  const [viewerMode, setViewerMode] = useState<"signin" | "register">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [sent, setSent] = useState(false);
-  const [devCode, setDevCode] = useState("");
-  const [resetDone, setResetDone] = useState(false);
 
   useEffect(() => {
     if (user) router.replace(user.role === "OWNER" ? "/studio" : "/");
@@ -318,7 +314,7 @@ export function AuthPage() {
     }
   };
 
-  const ownerLogin = (event: React.FormEvent) => {
+  const signIn = (event: React.FormEvent) => {
     event.preventDefault();
     void run(async () => {
       const result = await api<{ user: UserPublic }>("/api/auth/login", {
@@ -331,41 +327,16 @@ export function AuthPage() {
     });
   };
 
-  const requestCode = (purpose: "login" | "reset") => {
-    void run(async () => {
-      const result = await api<{ ok: boolean; sent: boolean; devCode?: string }>("/api/auth/request-code", {
-        method: "POST",
-        body: JSON.stringify({ email, purpose }),
-      });
-      setSent(true);
-      setDevCode(result.devCode || "");
-      toast(result.sent ? "Verification code sent to your email." : "Development code generated.", "success");
-    });
-  };
-
-  const verifyCode = (event: React.FormEvent) => {
+  const register = (event: React.FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      await api("/api/auth/verify-code", {
+      await api<{ user: UserPublic }>("/api/auth/register", {
         method: "POST",
-        body: JSON.stringify({ email, code, name }),
+        body: JSON.stringify({ email, password, name }),
       });
       await refresh();
-      toast("Email verified. Welcome to GAD'S PROJECT.", "success");
+      toast("Account created. Welcome to GAD'S PROJECT.", "success");
       router.replace("/");
-    });
-  };
-
-  const resetPassword = (event: React.FormEvent) => {
-    event.preventDefault();
-    void run(async () => {
-      await api("/api/auth/reset", { method: "POST", body: JSON.stringify({ email, code, password: newPassword }) });
-      setResetDone(true);
-      setPassword("");
-      setNewPassword("");
-      setCode("");
-      toast("Password updated. Sign in with the new password.", "success");
-      setMode("login");
     });
   };
 
@@ -376,91 +347,69 @@ export function AuthPage() {
           <span className="brand-mark large">G</span>
           <div>
             <span className="eyebrow">GAD&apos;S PROJECT</span>
-            <h1>{mode === "login" ? "Owner sign in" : mode === "visitor" ? "Viewer access" : "Reset password"}</h1>
+            <h1>{mode === "owner" ? "Owner sign in" : viewerMode === "signin" ? "Viewer sign in" : "Create viewer account"}</h1>
           </div>
         </div>
 
         <div className="auth-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={mode === "login"} className={cx(mode === "login" && "active")} onClick={() => { setMode("login"); setError(""); }}>
+          <button type="button" role="tab" aria-selected={mode === "owner"} className={cx(mode === "owner" && "active")} onClick={() => { setMode("owner"); setError(""); }}>
             Owner
           </button>
-          <button type="button" role="tab" aria-selected={mode === "visitor"} className={cx(mode === "visitor" && "active")} onClick={() => { setMode("visitor"); setError(""); setSent(false); }}>
+          <button type="button" role="tab" aria-selected={mode === "viewer"} className={cx(mode === "viewer" && "active")} onClick={() => { setMode("viewer"); setError(""); }}>
             Viewer
-          </button>
-          <button type="button" role="tab" aria-selected={mode === "reset"} className={cx(mode === "reset" && "active")} onClick={() => { setMode("reset"); setError(""); setSent(false); }}>
-            Reset
           </button>
         </div>
 
         {error && <div className="form-error" role="alert">{error}</div>}
 
-        {mode === "login" && (
-          <form className="auth-form" onSubmit={ownerLogin}>
+        {mode === "owner" && (
+          <form className="auth-form" onSubmit={signIn}>
             <p className="muted small">
-              The owner account is created by the database seed. Use the <code>OWNER_EMAIL</code> and{" "}
-              <code>OWNER_PASSWORD</code> you configured, then change the password if needed.
+              The owner account comes from <code>OWNER_EMAIL</code> and <code>OWNER_PASSWORD</code> in the
+              environment. To reset it, update those values and run <code>npm run db:seed</code>.
             </p>
             <Field label="Email" type="email" value={email} onChange={setEmail} placeholder="you@example.com" />
             <Field label="Password" type="password" value={password} onChange={setPassword} placeholder="Your password" />
             <button type="submit" className="btn btn-neon wide" disabled={busy}>
               {busy ? "Signing in…" : "Sign in as owner"}
             </button>
-            <button type="button" className="link-btn center" onClick={() => setMode("reset")}>Forgot your password?</button>
           </form>
         )}
 
-        {mode === "visitor" && (
-          <form className="auth-form" onSubmit={verifyCode}>
+        {mode === "viewer" && (
+          <form className="auth-form" onSubmit={viewerMode === "signin" ? signIn : register}>
             <p className="muted small">
-              Viewers sign in with a one-time 6-digit code sent to their email. No password is stored for viewers.
-              {!config.emailConfigured && " Email is not configured on this server, so the development code is shown below."}
+              {viewerMode === "signin"
+                ? "Sign in with your email and password to like, comment, request downloads and keep a library."
+                : "Create a viewer account with an email and password. No verification email is sent."}
             </p>
-            {!sent ? (
-              <>
-                <Field label="Email" type="email" value={email} onChange={setEmail} placeholder="you@example.com" />
-                <button type="button" className="btn btn-neon wide" disabled={busy || !email} onClick={() => requestCode("login")}>
-                  {busy ? "Sending…" : "Email me a code"}
-                </button>
-              </>
-            ) : (
-              <>
-                {devCode && <Notice tone="warn">Development code: <strong className="mono">{devCode}</strong> — configure email delivery before going live.</Notice>}
-                <Field label="6-digit code" value={code} onChange={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" />
-                <Field label="Display name (optional)" value={name} onChange={setName} placeholder="How your name appears" />
-                <button type="submit" className="btn btn-neon wide" disabled={busy || code.length !== 6}>
-                  {busy ? "Verifying…" : "Verify and continue"}
-                </button>
-                <button type="button" className="link-btn center" disabled={busy} onClick={() => requestCode("login")}>Resend code</button>
-              </>
+            {viewerMode === "register" && (
+              <Field label="Display name (optional)" value={name} onChange={setName} placeholder="How your name appears" />
             )}
-          </form>
-        )}
-
-        {mode === "reset" && (
-          <form className="auth-form" onSubmit={resetPassword}>
-            <p className="muted small">Reset your password with a one-time code. This also signs out every existing session.</p>
-            {devCode && sent && <Notice tone="warn">Development code: <strong className="mono">{devCode}</strong></Notice>}
             <Field label="Email" type="email" value={email} onChange={setEmail} placeholder="you@example.com" />
-            {!sent ? (
-              <button type="button" className="btn btn-neon wide" disabled={busy || !email} onClick={() => requestCode("reset")}>
-                {busy ? "Sending…" : "Send reset code"}
-              </button>
-            ) : (
-              <>
-                <Field label="6-digit code" value={code} onChange={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" />
-                <Field label="New password" type="password" value={newPassword} onChange={setNewPassword} placeholder="At least 10 characters" hint="Minimum 10 characters." />
-                <button type="submit" className="btn btn-neon wide" disabled={busy || code.length !== 6 || newPassword.length < 10}>
-                  {busy ? "Updating…" : "Set new password"}
-                </button>
-                <button type="button" className="link-btn center" disabled={busy} onClick={() => requestCode("reset")}>Resend code</button>
-              </>
-            )}
-            {resetDone && <Notice tone="success">Password updated. You can sign in now.</Notice>}
+            <Field
+              label="Password"
+              type="password"
+              value={password}
+              onChange={setPassword}
+              placeholder={viewerMode === "register" ? "At least 10 characters" : "Your password"}
+              hint={viewerMode === "register" ? "Minimum 10 characters." : undefined}
+            />
+            <button type="submit" className="btn btn-neon wide" disabled={busy || !email || password.length < (viewerMode === "register" ? 10 : 1)}>
+              {busy ? "Please wait…" : viewerMode === "signin" ? "Sign in" : "Create account"}
+            </button>
+            <button
+              type="button"
+              className="link-btn center"
+              onClick={() => { setViewerMode(viewerMode === "signin" ? "register" : "signin"); setError(""); }}
+            >
+              {viewerMode === "signin" ? "New here? Create an account" : "Already have an account? Sign in"}
+            </button>
           </form>
         )}
 
         <p className="auth-foot">
-          Returning viewers keep their library, likes and download requests across devices once verified.
+          Viewer accounts keep your library, likes and download requests across devices.
         </p>
       </div>
 
@@ -473,7 +422,7 @@ export function AuthPage() {
         </p>
         <ul className="check-list">
           <li><Icon name="check" size={16} /> Owner-only server-side authorization</li>
-          <li><Icon name="check" size={16} /> Passwordless viewer accounts with email codes</li>
+          <li><Icon name="check" size={16} /> Email + password viewer accounts, no codes</li>
           <li><Icon name="check" size={16} /> IPv4/IPv6-free privacy: no media is stored in PostgreSQL</li>
         </ul>
       </div>
@@ -510,7 +459,7 @@ type AdminOverview = {
   }>;
   recentActivity: ActivityRow[];
   categories: Array<{ category: string; productions: number; views: number }>;
-  system: { database: boolean; unpooled: boolean; storage: string; email: boolean; streaming: boolean; auth: boolean };
+  system: { database: boolean; unpooled: boolean; storage: string; streaming: boolean; auth: boolean };
 };
 
 type ActivityRow = { id: string; actorEmail: string | null; action: string; detail: string | null; createdAt: string };
@@ -800,8 +749,8 @@ function UploadFormPage() {
 
       {config.storage === "local" && (
         <Notice tone="warn">
-          Local development storage is active. Files are saved under <code>public/uploads</code> and limited to{" "}
-          <strong>{config.maxUploadMb} MB</strong> per file. Add <code>BLOB_READ_WRITE_TOKEN</code> in Vercel for large uploads.
+          Local disk storage is active. Files stream to <code>public/uploads</code> up to{" "}
+          <strong>{config.maxUploadMb} MB</strong> each. Add <code>BLOB_READ_WRITE_TOKEN</code> for permanent object storage on Vercel.
         </Notice>
       )}
 
@@ -1275,7 +1224,7 @@ function ContentManagerInner() {
                       {draft.thumbnailUrl && <img className="editor-preview-image" src={draft.thumbnailUrl} alt="" />}
                     </div>
                   </div>
-                  {config.storage === "local" && <p className="muted small">Local development storage is active (max {config.maxUploadMb} MB per file).</p>}
+                  {config.storage === "local" && <p className="muted small">Local disk storage is active (streamed, max {config.maxUploadMb} MB per file).</p>}
                 </section>
 
                 <section className="panel">
@@ -1341,7 +1290,7 @@ export function RequestsPage() {
 }
 
 function RequestsInner() {
-  const { config, toast } = useApp();
+  const { toast } = useApp();
   const [items, setItems] = useState<DownloadItem[]>([]);
   const [filter, setFilter] = useState("PENDING");
   const [loading, setLoading] = useState(true);
@@ -1385,16 +1334,10 @@ function RequestsInner() {
       <PageHead
         eyebrow="Download approvals"
         title="Download requests"
-        subtitle="Every email must be verified. Approved links expire after 24 hours and can only be used by that requester."
+        subtitle="Approved links expire after 24 hours and can only be used by the requester. They appear in the viewer's Library."
       >
         <button type="button" className="btn" onClick={load} disabled={loading}><Icon name="eye" size={16} /> Refresh</button>
       </PageHead>
-
-      {!config.emailConfigured && (
-        <Notice tone="warn">
-          Email delivery is not configured (<code>EMAIL_SERVICE_API_KEY</code>). Approved links are generated, but the requester will not receive an email until email is configured.
-        </Notice>
-      )}
 
       <div className="filter-row">
         {["PENDING", "APPROVED", "REJECTED", "EXPIRED", ""].map((status) => (
@@ -1546,7 +1489,7 @@ function CommentsInner() {
       {error && <ErrorState message={error} retry={load} />}
 
       {!loading && !error && items.length === 0 && (
-        <EmptyState title="No comments found" body="Verified viewers can comment on productions. Comments appear here for moderation." />
+        <EmptyState title="No comments found" body="Signed-in viewers can comment on productions. Comments appear here for moderation." />
       )}
 
       {!loading && !error && items.length > 0 && (
@@ -1837,11 +1780,11 @@ function SettingsInner() {
 
           <section className="panel">
             <div className="panel-head"><h2>Media storage</h2></div>
-            <p><span className={cx("pill", config.storage === "blob" ? "ok" : "warn")}>{config.storage === "blob" ? "Vercel Blob" : "Local development storage"}</span></p>
+            <p><span className={cx("pill", config.storage === "blob" ? "ok" : "warn")}>{config.storage === "blob" ? "Vercel Blob" : "Local disk storage"}</span></p>
             <p className="muted small">
               {config.storage === "blob"
-                ? "Large files upload directly to Vercel Blob. PostgreSQL stores only metadata and URLs."
-                : `Files are saved in public/uploads and limited to ${config.maxUploadMb} MB. Add BLOB_READ_WRITE_TOKEN on Vercel for production uploads.`}
+                ? "Large files upload directly to Vercel Blob in resumable chunks (up to 100 GB). PostgreSQL stores only metadata and URLs."
+                : `Files stream to public/uploads up to ${config.maxUploadMb} MB each on this machine. Add BLOB_READ_WRITE_TOKEN on Vercel for permanent object storage.`}
             </p>
           </section>
         </div>
@@ -1862,7 +1805,6 @@ function SettingsInner() {
               <li><span>PostgreSQL (pooled)</span><span className={cx("pill", "ok")}>Configured</span></li>
               <li><span>PostgreSQL (direct)</span><span className={cx("pill", "ok")}>Used for migrations</span></li>
               <li><span>Session secret</span><span className={cx("pill", "ok")}>Server-side only</span></li>
-              <li><span>Email delivery</span><span className={cx("pill", config.emailConfigured ? "ok" : "warn")}>{config.emailConfigured ? "Configured" : "Not configured"}</span></li>
               <li><span>Streaming provider</span><span className={cx("pill", config.streamingConfigured ? "ok" : "warn")}>{config.streamingConfigured ? "Configured" : "Playback URL mode"}</span></li>
               <li><span>Object storage</span><span className={cx("pill", config.storage === "blob" ? "ok" : "warn")}>{config.storage === "blob" ? "Vercel Blob" : "Local (dev)"}</span></li>
             </ul>
@@ -2161,7 +2103,6 @@ type UserRow = {
   id: string;
   name: string | null;
   role: string;
-  emailVerified: boolean;
   createdAt: string;
   _count: { likes: number; comments: number; viewEvents: number };
 };
@@ -2216,7 +2157,7 @@ function AdminInner() {
 
   return (
     <div className="page studio-page">
-      <PageHead eyebrow="Owner only" title="Administration" subtitle="System health, activity log, contact messages and verified viewers.">
+      <PageHead eyebrow="Owner only" title="Administration" subtitle="System health, activity log, contact messages and viewer accounts.">
         <button type="button" className="btn" onClick={load} disabled={loading}><Icon name="eye" size={16} /> Refresh</button>
       </PageHead>
 
@@ -2248,8 +2189,7 @@ function AdminInner() {
                 <li><span>Pooled database</span><span className={cx("pill", overview.system.database ? "ok" : "warn")}>{overview.system.database ? "Set" : "Missing"}</span></li>
                 <li><span>Direct database URL</span><span className={cx("pill", overview.system.unpooled ? "ok" : "warn")}>{overview.system.unpooled ? "Set" : "Missing"}</span></li>
                 <li><span>Session secret</span><span className={cx("pill", overview.system.auth ? "ok" : "warn")}>{overview.system.auth ? "Set" : "Missing"}</span></li>
-                <li><span>Email delivery</span><span className={cx("pill", overview.system.email ? "ok" : "warn")}>{overview.system.email ? "Configured" : "Not configured"}</span></li>
-                <li><span>Streaming provider</span><span className={cx("pill", overview.system.streaming ? "ok" : "warn")}>{overview.system.streaming ? "Configured" : "URL playback only"}</span></li>
+                  <li><span>Streaming provider</span><span className={cx("pill", overview.system.streaming ? "ok" : "warn")}>{overview.system.streaming ? "Configured" : "URL playback only"}</span></li>
                 <li><span>Media storage</span><span className={cx("pill", overview.system.storage === "blob" ? "ok" : "warn")}>{overview.system.storage === "blob" ? "Vercel Blob" : "Local (dev)"}</span></li>
               </ul>
             </section>
@@ -2358,16 +2298,15 @@ function AdminInner() {
       {!loading && !error && tab === "users" && (
         <section className="panel">
           <div className="panel-head"><h2>Accounts</h2><span className="muted small">The owner is the only administrator</span></div>
-          {users.length === 0 ? <p className="empty">No accounts yet. Visitors appear after email verification.</p> : (
+          {users.length === 0 ? <p className="empty">No accounts yet. Viewers appear after creating an account.</p> : (
             <div className="table-wrap">
               <table className="data-table">
-                <thead><tr><th>Name</th><th>Role</th><th>Email verified</th><th>Likes</th><th>Comments</th><th>Views</th><th>Joined</th></tr></thead>
+                <thead><tr><th>Name</th><th>Role</th><th>Likes</th><th>Comments</th><th>Views</th><th>Joined</th></tr></thead>
                 <tbody>
                   {users.map((row) => (
                     <tr key={row.id}>
                       <td>{row.name || "—"}</td>
                       <td><span className={cx("pill", row.role === "OWNER" ? "accent" : "ok")}>{row.role === "OWNER" ? "Owner" : "Viewer"}</span></td>
-                      <td>{row.emailVerified ? "Yes" : "No"}</td>
                       <td>{row._count.likes}</td>
                       <td>{row._count.comments}</td>
                       <td>{row._count.viewEvents}</td>

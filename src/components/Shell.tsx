@@ -15,7 +15,6 @@ import {
 
 export type SiteConfig = {
   storage: "blob" | "local";
-  emailConfigured: boolean;
   streamingConfigured: boolean;
   maxUploadMb: number;
   site: { name?: string; ownerName?: string; tagline?: string };
@@ -106,7 +105,6 @@ export function useApp(): AppValue {
 
 const DEFAULT_CONFIG: SiteConfig = {
   storage: "local",
-  emailConfigured: false,
   streamingConfigured: false,
   maxUploadMb: 4,
   site: { name: "GAD'S PROJECT", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
@@ -632,7 +630,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
                           <div className="avatar-btn large">{app.user.name ? app.user.name.slice(0, 1).toUpperCase() : <Icon name="user" />}</div>
                           <div>
                             <strong>{app.user.name || app.user.email.split("@")[0]}</strong>
-                            <small>{isOwner ? "Owner / Administrator" : app.user.emailVerified ? "Verified viewer" : "Unverified viewer"}</small>
+                            <small>{isOwner ? "Owner / Administrator" : "Viewer"}</small>
                           </div>
                         </div>
                         <Link href="/library" onClick={() => setProfileOpen(false)}><Icon name="library" size={18} /> My Library</Link>
@@ -645,7 +643,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
                     ) : (
                       <>
                         <p className="popover-note">Sign in to like, comment and request downloads.</p>
-                        <Link href="/login" className="btn btn-neon wide" onClick={() => setProfileOpen(false)}>Sign in / verify email</Link>
+                        <Link href="/login" className="btn btn-neon wide" onClick={() => setProfileOpen(false)}>Sign in</Link>
                       </>
                     )}
                   </div>
