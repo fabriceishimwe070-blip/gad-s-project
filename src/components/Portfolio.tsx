@@ -809,10 +809,13 @@ export function PortfolioEditor() {
   const publish = async () => {
     setBusy(true);
     try {
-      // Save the section currently open so a direct "Publish portfolio" never
-      // misses the latest changes.
-      if (selected) {
-        await api("/api/portfolio", { method: "PATCH", body: JSON.stringify({ id: selected.id, title: selected.title, content }) });
+      // Persist every section held in the editor, not just the open one. A photo
+      // uploaded into another section then published must reach visitors too.
+      for (const section of sections) {
+        await api("/api/portfolio", {
+          method: "PATCH",
+          body: JSON.stringify({ id: section.id, title: section.title, content: contentOf(section) }),
+        });
       }
       await api("/api/portfolio/publish", { method: "POST" });
       toast("Portfolio published. Visitors can now see it.", "success");

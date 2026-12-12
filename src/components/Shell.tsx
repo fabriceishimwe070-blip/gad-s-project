@@ -649,7 +649,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
   };
 
   const isOwner = app.user?.role === "OWNER";
-  const showMarquee = app.theme.marqueeEnabled && !["/highlights", "/portfolio"].includes(pathname) && !pathname.startsWith("/watch/") && !pathname.startsWith("/studio") && pathname !== "/login" && pathname !== "/settings" && pathname !== "/admin";
+  const showMarquee = app.theme.marqueeEnabled && pathname !== "/" && !["/highlights", "/portfolio"].includes(pathname) && !pathname.startsWith("/watch/") && !pathname.startsWith("/studio") && pathname !== "/login" && pathname !== "/settings" && pathname !== "/admin";
 
   return (
     <>

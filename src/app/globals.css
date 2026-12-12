@@ -935,11 +935,21 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 3px; }
 }
 .cinema-feature .card-body { padding-top: 16px; }
 .cinema-feature .card-text h3 { font-size: clamp(1.1rem, 1.8vw, 1.45rem); }
-.home-shelf { margin-top: 38px; }
+.home-grid {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 30px 18px;
+  align-items: start;
+}
+.home-shelf {
+  margin-top: 44px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
 .home-shelf .section-head h2 {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  font-size: 1.1rem;
 }
 .home-shelf .section-head h2 svg { color: var(--accent); }
 .shorts-shelf { grid-auto-columns: minmax(148px, 172px); }

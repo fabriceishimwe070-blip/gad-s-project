@@ -140,7 +140,7 @@ function useApiData<T>(url: string | null) {
 /* Production card + automatic muted preview                                    */
 /* -------------------------------------------------------------------------- */
 
-let activePreview: HTMLVideoElement | null = null;
+const PREVIEW_RATE = 1.5;
 
 function PreviewThumb({ production, vertical, autoplay = false }: { production: Item; vertical?: boolean; autoplay?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -152,34 +152,25 @@ function PreviewThumb({ production, vertical, autoplay = false }: { production: 
     const video = ref.current;
     if (!autoplay || !video || !isVideo || !src) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let visible = false;
-    const play = () => {
-      if (!visible) return;
-      if (activePreview && activePreview !== video) {
-        try {
-          activePreview.pause();
-          activePreview.currentTime = 0;
-        } catch {
-          /* ignore */
-        }
-      }
-      activePreview = video;
-      video.muted = true;
+    video.muted = true;
+    video.loop = true;
+    video.playbackRate = PREVIEW_RATE;
+    const start = () => {
+      video.playbackRate = PREVIEW_RATE;
       void video.play().catch(() => undefined);
     };
     const observer = new IntersectionObserver(
       (entries) => {
-        visible = entries[0].isIntersecting && entries[0].intersectionRatio >= 0.72;
-        if (visible) play();
+        const entry = entries[0];
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.35) start();
         else video.pause();
       },
-      { threshold: [0, 0.72, 1] }
+      { threshold: [0, 0.35, 0.75, 1] }
     );
     observer.observe(video);
     return () => {
       observer.disconnect();
       video.pause();
-      if (activePreview === video) activePreview = null;
     };
   }, [isVideo, src, autoplay]);
 
@@ -351,7 +342,7 @@ export function InfiniteGrid({ base, empty = "No published productions yet." }: 
       {error && <ErrorState message={error} retry={load} />}
       {!error && items.length === 0 && !loading && <EmptyState title={empty} />}
       <div className="feed-grid">
-        {items.map((item) => <ProductionCard key={item.id} production={item} />)}
+        {items.map((item) => <ProductionCard key={item.id} production={item} autoplay />)}
       </div>
       <div ref={sentinel} className="feed-sentinel">
         {loading && <Loading />}
@@ -366,35 +357,17 @@ export function InfiniteGrid({ base, empty = "No published productions yet." }: 
 /* Home                                                                       */
 /* -------------------------------------------------------------------------- */
 
-type HomeData = {
-  sections: RecSection[];
-  featured: Item | null;
-  personalized: boolean;
-  optedOut: boolean;
-};
-
 export function HomePage() {
-  const home = useApiData<HomeData>("/api/home");
-  const videos = useApiData<{ items: Item[] }>("/api/content?type=VIDEO&limit=18&sort=newest");
+  const feed = useApiData<{ items: Item[] }>("/api/content?type=VIDEO,HIGHLIGHT,DOCUMENTARY&docLength=LONG&limit=24&sort=newest");
   const shorts = useApiData<{ items: Item[] }>("/api/content?shorts=1&limit=10");
   const shortsItems = shorts.data?.items || [];
 
-  const longVideos = useMemo(
-    () => (videos.data?.items || []).filter((item) => item.docLength !== "SHORT"),
-    [videos.data]
-  );
-  const featuredId = home.data?.featured?.id;
-  // Only the featured long video is embedded on the home page. Everything else
-  // opens from the buttons below, so a visitor never lands on a wall of players.
-  const featured = useMemo(
-    () => longVideos.find((item) => item.id === featuredId && item.mediaUrl)
-      || longVideos.find((item) => item.mediaUrl)
-      || longVideos.find((item) => item.id === featuredId)
-      || longVideos[0],
-    [longVideos, featuredId]
-  );
-  const loading = home.loading || videos.loading;
-  const error = home.error || videos.error;
+  const videos = useMemo(() => {
+    const shortIds = new Set(shortsItems.map((item) => item.id));
+    return (feed.data?.items || []).filter((item) => item.docLength !== "SHORT" && !shortIds.has(item.id));
+  }, [feed.data, shortsItems]);
+  const loading = feed.loading;
+  const error = feed.error;
 
   return (
     <div className="page home-page">
@@ -408,16 +381,18 @@ export function HomePage() {
         <Link href="/images?collection=Sports" className="chip">Sports</Link>
       </div>
 
-      {loading && <Loading label="Loading cinema…" />}
-      {error && <ErrorState message={error} retry={() => { void home.reload(); void videos.reload(); }} />}
+      {loading && <Loading label="Loading feed…" />}
+      {error && <ErrorState message={error} retry={feed.reload} />}
 
-      {!loading && !error && !featured && (
+      {!loading && !error && videos.length === 0 && (
         <EmptyState title="No long videos published yet" />
       )}
 
-      {featured && (
-        <div className="cinema-feature">
-          <ProductionCard production={featured} autoplay />
+      {videos.length > 0 && (
+        <div className="feed-grid home-grid">
+          {videos.map((item) => (
+            <ProductionCard key={item.id} production={item} autoplay />
+          ))}
         </div>
       )}
 
@@ -431,7 +406,7 @@ export function HomePage() {
           </div>
           <div className="shelf-track shorts-shelf">
             {shortsItems.map((item) => (
-              <ProductionCard key={item.id} production={item} vertical />
+              <ProductionCard key={item.id} production={item} vertical autoplay />
             ))}
           </div>
         </section>
