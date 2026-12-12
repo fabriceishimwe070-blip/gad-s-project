@@ -17,7 +17,9 @@ import {
   type ThemeConfig,
   type UserPublic,
   uploadFile,
+  isAbortError,
   type UploadKind,
+  type UploadProgressInfo,
 } from "@/lib/client";
 import { FALLBACK_THEME, Icon, useApp } from "@/components/Shell";
 import {
@@ -164,6 +166,26 @@ function Toggle({
   );
 }
 
+function fmtBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const power = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const value = bytes / 1024 ** power;
+  return `${value >= 10 || power === 0 ? Math.round(value) : value.toFixed(1)} ${units[power]}`;
+}
+
+function fmtEta(seconds: number | null): string {
+  if (!seconds || !Number.isFinite(seconds)) return "—";
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${Math.round(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function percentile(stats: UploadProgressInfo | null): number {
+  return stats ? Math.min(100, Math.max(0, Math.round(stats.percent))) : 0;
+}
+
 function UploadButton({
   label,
   accept,
@@ -181,35 +203,133 @@ function UploadButton({
 }) {
   const { config, toast } = useApp();
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [stats, setStats] = useState<UploadProgressInfo | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const controllerRef = useRef<AbortController | null>(null);
+
   const onChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || busy) return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setBusy(true);
-    setProgress(0);
+    setStats(null);
     onBusy?.(true);
     try {
-      const result = await uploadFile(file, kind, config.storage, setProgress);
+      const result = await uploadFile(file, kind, config.storage, setStats, { signal: controller.signal });
       onUploaded(result);
       toast("File uploaded.", "success");
     } catch (caught) {
-      toast(caught instanceof Error ? caught.message : "Upload failed.", "error");
+      if (isAbortError(caught)) toast("Upload cancelled.", "info");
+      else toast(caught instanceof Error ? caught.message : "Upload failed.", "error");
     } finally {
+      controllerRef.current = null;
       setBusy(false);
-      setProgress(0);
+      setStats(null);
       onBusy?.(false);
     }
   };
+
   return (
     <>
       <button type="button" className={cx("btn", small && "small")} onClick={() => inputRef.current?.click()} disabled={busy}>
-        <Icon name="upload" size={15} /> {busy ? (progress > 0 && progress < 100 ? `Uploading ${progress}%` : "Uploading…") : label}
+        <Icon name="upload" size={15} /> {busy ? (stats ? `${percentile(stats)}%` : "Uploading…") : label}
       </button>
-      <input ref={inputRef} type="file" accept={accept} onChange={onChange} hidden />
+      {busy && (
+        <button type="button" className={cx("btn", small && "small", "danger")} onClick={() => controllerRef.current?.abort()}>
+          Cancel
+        </button>
+      )}
+      {busy && stats && (
+        <span className="upload-inline">
+          {fmtBytes(stats.loaded)} / {fmtBytes(stats.total)} · {fmtBytes(stats.bytesPerSecond)}/s
+        </span>
+      )}
+      <input ref={inputRef} type="file" accept={accept} onChange={onChange} disabled={busy} hidden />
     </>
   );
+}
+
+/** Stable name for a generated poster, so the same source never uploads twice. */
+function posterName(file: File, suffix: string): string {
+  const base = file.name.replace(/\.[^.]+$/, "") || "media";
+  return `${base}-${file.size}-${file.lastModified}-${suffix}`;
+}
+
+/** Pull one real frame from a video locally; no server-side decode is needed. */
+function videoPosterFile(file: File): Promise<File | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let settled = false;
+    const finish = (result: File | null) => {
+      if (settled) return;
+      settled = true;
+      URL.revokeObjectURL(url);
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null), 12000);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.onerror = () => {
+      clearTimeout(timer);
+      finish(null);
+    };
+    video.onloadedmetadata = () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      video.currentTime = Math.max(0.1, Math.min(1.5, duration > 0 ? duration * 0.1 : 0.1));
+    };
+    video.onseeked = () => {
+      try {
+        const width = Math.min(1280, video.videoWidth || 0);
+        const height = Math.round(width * ((video.videoHeight || 0) / (video.videoWidth || 1)));
+        if (!width || !height) return finish(null);
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) return finish(null);
+        context.drawImage(video, 0, 0, width, height);
+        canvas.toBlob((blob) => {
+          clearTimeout(timer);
+          if (!blob) return finish(null);
+          finish(new File([blob], posterName(file, "poster.jpg"), { type: "image/jpeg", lastModified: 0 }));
+        }, "image/jpeg", 0.84);
+      } catch {
+        clearTimeout(timer);
+        finish(null);
+      }
+    };
+    video.src = url;
+  });
+}
+
+/** Downscale a photograph locally so the grid never downloads full originals. */
+async function imagePosterFile(file: File): Promise<File | null> {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const max = 1080;
+    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      return null;
+    }
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.86));
+    if (!blob) return null;
+    return new File([blob], posterName(file, "display.webp"), { type: "image/webp", lastModified: 0 });
+  } catch {
+    return null;
+  }
 }
 
 function probeDuration(file: File): Promise<number> {
@@ -619,7 +739,7 @@ const EMPTY_FORM: UploadForm = {
   duration: "",
   artist: "",
   captionsUrl: "",
-  docLength: "SHORT",
+  docLength: "LONG",
   mediaUrl: "",
   mediaKey: "",
   thumbnailUrl: "",
@@ -651,32 +771,95 @@ function UploadFormPage() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [fileName, setFileName] = useState("");
-  const [progress, setProgress] = useState(0);
+  const [stats, setStats] = useState<UploadProgressInfo | null>(null);
+  const [uploadMessage, setUploadMessage] = useState("");
+  const [thumbBusy, setThumbBusy] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const previewRef = useRef("");
+  const controllerRef = useRef<AbortController | null>(null);
+  const uploadSeq = useRef(0);
 
   const update = (patch: Partial<UploadForm>) => setForm((current) => ({ ...current, ...patch }));
   const isAudio = form.type === "AUDIO";
   const media = MEDIA_HINT[form.type];
 
+  useEffect(() => () => {
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+  }, []);
+
+  const prepareThumbnail = (file: File, seq: number, signal: AbortSignal) => {
+    if (isAudio) return;
+    setThumbBusy(true);
+    void (async () => {
+      try {
+        const poster = form.type === "IMAGE" ? await imagePosterFile(file) : await videoPosterFile(file);
+        if (!poster || seq !== uploadSeq.current || signal.aborted) return;
+        const result = await uploadFile(poster, "image", config.storage, undefined, { signal });
+        if (seq !== uploadSeq.current || signal.aborted) return;
+        setForm((current) => current.thumbnailUrl ? current : { ...current, thumbnailUrl: result.url });
+      } catch {
+        // A poster is an optimisation; the original file is already uploading.
+      } finally {
+        if (seq === uploadSeq.current) setThumbBusy(false);
+      }
+    })();
+  };
+
   const chooseMedia = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || uploading) return;
     setError("");
+    setUploadMessage("");
     setUploading(true);
-    setProgress(0);
+    setStats(null);
     setFileName(file.name);
+    update({ mediaUrl: "", mediaKey: "", thumbnailUrl: "", duration: "" });
+
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    const preview = URL.createObjectURL(file);
+    previewRef.current = preview;
+    setPreviewUrl(preview);
+
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const seq = uploadSeq.current + 1;
+    uploadSeq.current = seq;
+
+    prepareThumbnail(file, seq, controller.signal);
+
     try {
-      const result = await uploadFile(file, media.kind, config.storage, setProgress);
+      const pending = uploadFile(file, media.kind, config.storage, setStats, {
+        signal: controller.signal,
+        onResume: (done, total) => {
+          if (done > 0) setUploadMessage(`Resumed ${done} of ${total} parts.`);
+        },
+      });
       const duration = await probeDuration(file);
+      const result = await pending;
+      if (seq !== uploadSeq.current) return;
       update({ mediaUrl: result.url, mediaKey: result.key, duration: duration ? String(duration) : form.duration });
+      setUploadMessage(`Uploaded ${fmtBytes(file.size)}.`);
       toast("Media uploaded.", "success");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Upload failed.");
-      setFileName("");
+      if (isAbortError(caught)) {
+        setUploadMessage("Upload cancelled.");
+      } else {
+        setError(caught instanceof Error ? caught.message : "Upload failed.");
+        setFileName("");
+      }
     } finally {
-      setUploading(false);
-      setProgress(0);
+      if (seq === uploadSeq.current) {
+        setUploading(false);
+        controllerRef.current = null;
+      }
     }
+  };
+
+  const cancelUpload = () => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setUploadMessage("Upload cancelled.");
   };
 
   const save = async (status: PublishStatus) => {
@@ -688,6 +871,7 @@ function UploadFormPage() {
     try {
       const payload = {
         ...form,
+        docLength: form.type === "HIGHLIGHT" ? "SHORT" : form.docLength,
         status,
         duration: form.duration ? Number(form.duration) : null,
         scheduledAt: form.scheduledAt ? fromLocalInput(form.scheduledAt) : null,
@@ -731,11 +915,12 @@ function UploadFormPage() {
                   key={type}
                   type="button"
                   className={cx("type-chip", form.type === type && "active")}
+                  disabled={uploading}
                   onClick={() => update({
                     type,
                     mediaUrl: "",
                     mediaKey: "",
-                    docLength: type === "VIDEO" ? "LONG" : "SHORT",
+                    docLength: type === "HIGHLIGHT" ? "SHORT" : "LONG",
                     collection: type === "IMAGE" ? (form.collection || "Fashion") : form.collection,
                   })}
                 >
@@ -745,12 +930,31 @@ function UploadFormPage() {
               ))}
             </div>
 
-            <label className={cx("dropzone", form.mediaUrl && "has-file")}>
+            <label className={cx("dropzone", form.mediaUrl && "has-file", uploading && "uploading")}>
               <input type="file" accept={media.accept} onChange={chooseMedia} disabled={uploading} hidden />
               <Icon name={uploading ? "upload" : form.mediaUrl ? "check" : "upload"} size={28} />
-              <strong>{uploading ? (progress > 0 && progress < 100 ? `Uploading… ${progress}%` : "Uploading…") : form.mediaUrl ? "Media ready" : `Choose ${media.label}`}</strong>
-              <span>{form.mediaUrl ? fileName || form.mediaUrl : ""}</span>
+              <strong>
+                {uploading
+                  ? `${percentile(stats)}% · ${stats ? fmtBytes(stats.bytesPerSecond) + "/s" : "starting"}`
+                  : form.mediaUrl ? "Media ready" : `Choose ${media.label}`}
+              </strong>
+              <span>{form.mediaUrl ? fileName || form.mediaUrl : fileName}</span>
             </label>
+
+            {uploading && (
+              <div className="upload-progress">
+                <div className="upload-meter"><span style={{ width: `${percentile(stats)}%` }} /></div>
+                <div className="upload-progress-meta">
+                  <strong>{percentile(stats)}%</strong>
+                  <span>{stats ? `${fmtBytes(stats.loaded)} / ${fmtBytes(stats.total)}` : "0 B"}</span>
+                  <span>{stats && stats.bytesPerSecond > 0 ? `${fmtBytes(stats.bytesPerSecond)}/s` : "—"}</span>
+                  <span>{stats?.etaSeconds ? `${fmtEta(stats.etaSeconds)} left` : "—"}</span>
+                  <button type="button" className="btn small danger" onClick={cancelUpload}>Cancel</button>
+                </div>
+              </div>
+            )}
+            {!uploading && uploadMessage && <p className="muted small upload-note">{uploadMessage}</p>}
+            {thumbBusy && <p className="muted small upload-note">Preparing display thumbnail…</p>}
 
             {form.type !== "IMAGE" && (
               <div className="form-grid two">
@@ -766,14 +970,14 @@ function UploadFormPage() {
               </div>
             )}
 
-            {form.mediaUrl && (
+            {(previewUrl || form.mediaUrl) && (
               <div className="media-preview">
                 {form.type === "IMAGE" ? (
-                  <img src={form.mediaUrl} alt="" />
+                  <img src={form.mediaUrl || previewUrl} alt="" />
                 ) : isAudio ? (
-                  <audio controls src={form.mediaUrl} />
+                  <audio controls src={form.mediaUrl || previewUrl} />
                 ) : (
-                  <video controls src={form.mediaUrl} poster={form.thumbnailUrl || undefined} />
+                  <video controls src={form.mediaUrl || previewUrl} poster={form.thumbnailUrl || undefined} />
                 )}
               </div>
             )}
@@ -798,9 +1002,9 @@ function UploadFormPage() {
                 <Field label="Collection / series" value={form.collection} onChange={(value) => update({ collection: value })} placeholder="Optional" />
               )}
               {isAudio && <Field label="Artist" value={form.artist} onChange={(value) => update({ artist: value })} placeholder="Performer or composer" />}
-              {(form.type === "DOCUMENTARY" || form.type === "VIDEO" || form.type === "HIGHLIGHT") && (
+              {(form.type === "DOCUMENTARY" || form.type === "VIDEO") && (
                 <label className="field">
-                  <span>{form.type === "DOCUMENTARY" ? "Documentary length" : "Video format"}</span>
+                  <span>Format</span>
                   <select value={form.docLength} onChange={(event) => update({ docLength: event.target.value === "LONG" ? "LONG" : "SHORT" })}>
                     <option value="LONG">Long video</option>
                     <option value="SHORT">Short video</option>
@@ -937,7 +1141,7 @@ function draftFrom(production: AdminProduction): EditDraft {
     duration: production.duration ? String(production.duration) : "",
     artist: production.artist || "",
     captionsUrl: production.captionsUrl || "",
-    docLength: production.docLength === "LONG" ? "LONG" : "SHORT",
+    docLength: production.docLength === "SHORT" ? "SHORT" : "LONG",
     mediaUrl: production.mediaUrl || "",
     thumbnailUrl: production.thumbnailUrl || "",
     downloadAllowed: production.downloadAllowed,

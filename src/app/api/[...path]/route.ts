@@ -22,6 +22,7 @@ import {
   saveUploadStream,
   saveUploadChunk,
   finalizeChunkedUpload,
+  listUploadChunks,
   storageMode,
   uploadLimitMb,
   validateFile,
@@ -91,9 +92,21 @@ async function releaseScheduled() {
   });
 }
 
+const MEDIA_READY: Prisma.ProductionWhereInput = {
+  OR: [{ mediaUrl: { not: null } }, { thumbnailUrl: { not: null } }],
+};
+
 function cardWhere(search: URLSearchParams, owner: boolean): Prisma.ProductionWhereInput {
   const where: Prisma.ProductionWhereInput = {};
-  if (!(owner && search.get("all") === "1")) where.status = "PUBLISHED";
+  const ownerView = owner && search.get("all") === "1";
+  if (!ownerView) where.status = "PUBLISHED";
+  const and = (clause: Prisma.ProductionWhereInput) => {
+    where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), clause];
+  };
+
+  // Public feeds only list records that actually have a file (or at least a
+  // poster). Empty drafts-in-disguise never render as broken cards.
+  if (!ownerView) and(MEDIA_READY);
 
   const type = search.get("type");
   if (type) {
@@ -105,12 +118,13 @@ function cardWhere(search: URLSearchParams, owner: boolean): Prisma.ProductionWh
   if (category) where.category = category;
   const docLength = search.get("docLength");
   if (docLength === "LONG") {
-    where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { OR: [{ docLength: "LONG" }, { docLength: null }] }];
+    and({ OR: [{ docLength: "LONG" }, { docLength: null }] });
   } else if (docLength) {
     where.docLength = docLength;
   }
   if (search.get("shorts") === "1") {
-    where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { OR: [{ type: "HIGHLIGHT" }, { type: "VIDEO", docLength: "SHORT" }] }];
+    and({ type: { in: ["VIDEO", "DOCUMENTARY", "HIGHLIGHT"] } });
+    and({ OR: [{ type: "HIGHLIGHT" }, { docLength: "SHORT" }] });
   }
   if (search.get("featured") === "1") where.featured = true;
   if (search.get("music") === "1") where.inMusicLibrary = true;
@@ -177,18 +191,36 @@ async function contentDetail(id: string, user: SessionUser | null) {
   const owner = user?.role === "OWNER";
   if (item.status !== "PUBLISHED" && !owner) fail("Production not found.", 404);
 
-  const [liked, request, related] = await Promise.all([
+  const relatedWhere: Prisma.ProductionWhereInput = item.type === "IMAGE" || item.type === "AUDIO"
+    ? { type: item.type, AND: [MEDIA_READY] }
+    : { type: { in: ["VIDEO", "DOCUMENTARY"] }, AND: [{ OR: [{ docLength: "LONG" }, { docLength: null }] }, MEDIA_READY] };
+
+  const [liked, request, primaryRelated] = await Promise.all([
     user && item.type !== "AUDIO"
       ? prisma.like.findUnique({ where: { productionId_userId: { productionId: item.id, userId: user.id } }, select: { id: true } })
       : null,
     user ? prisma.downloadRequest.findFirst({ where: { productionId: item.id, userId: user.id }, orderBy: { requestedAt: "desc" } }) : null,
     prisma.production.findMany({
-      where: { status: "PUBLISHED", id: { not: item.id }, category: item.category },
+      where: { status: "PUBLISHED", id: { not: item.id }, category: item.category, ...relatedWhere },
       select: CARD_SELECT,
       orderBy: [{ publishedAt: "desc" }],
       take: 8,
     }),
   ]);
+  let related = primaryRelated;
+  if (related.length < 4) {
+    const more = await prisma.production.findMany({
+      where: {
+        status: "PUBLISHED",
+        id: { notIn: [item.id, ...related.map((row) => row.id)] },
+        ...relatedWhere,
+      },
+      select: CARD_SELECT,
+      orderBy: [{ viewCount: "desc" }],
+      take: 8 - related.length,
+    });
+    related = [...related, ...more];
+  }
   return json({ production: item, liked: Boolean(liked), downloadRequest: request, related });
 }
 
@@ -1071,6 +1103,18 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   }
 
   /* --------------------------------- uploads ------------------------------- */
+  if (method === "GET" && route === "upload/status") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    const uploadId = String(url.searchParams.get("uploadId") || "");
+    const chunks = Number(url.searchParams.get("chunks"));
+    try {
+      return json({ completed: await listUploadChunks(uploadId, chunks) });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Could not read the upload state.", 400);
+    }
+  }
+
   if (method === "POST" && route === "blob") {
     const owner = await requireOwner();
     if (!owner) fail("Owner access required.", 403);

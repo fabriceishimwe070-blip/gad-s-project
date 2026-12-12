@@ -545,8 +545,9 @@ export function Icon({ name, size = 20, className }: { name: keyof typeof ICONS 
 const NAV = [
   { href: "/", label: "Home", icon: "home" },
   { href: "/shorts", label: "Shorts", icon: "highlights" },
-  { href: "/videos", label: "Long Videos", icon: "video" },
-  { href: "/images", label: "Photography", icon: "image" },
+  { href: "/videos", label: "Long videos", icon: "video" },
+  { href: "/images", label: "Images", icon: "image" },
+  { href: "/following", label: "Following", icon: "star" },
   { href: "/live", label: "Live Streams", icon: "live" },
   { href: "/documentaries", label: "Documentaries", icon: "documentary" },
   { href: "/audio", label: "Audio", icon: "audio" },
@@ -649,7 +650,36 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
   };
 
   const isOwner = app.user?.role === "OWNER";
-  const showMarquee = app.theme.marqueeEnabled && pathname !== "/" && !["/highlights", "/portfolio"].includes(pathname) && !pathname.startsWith("/watch/") && !pathname.startsWith("/studio") && pathname !== "/login" && pathname !== "/settings" && pathname !== "/admin";
+  const immersive = pathname === "/shorts" || pathname === "/highlights";
+  const showMarquee = app.theme.marqueeEnabled && pathname !== "/" && !["/highlights", "/shorts", "/portfolio"].includes(pathname) && !pathname.startsWith("/watch/") && !pathname.startsWith("/studio") && pathname !== "/login" && pathname !== "/settings" && pathname !== "/admin";
+
+  useEffect(() => {
+    const key = `gad-scroll:${pathname}`;
+    const save = () => {
+      try {
+        window.sessionStorage.setItem(key, String(window.scrollY));
+      } catch {
+        // Ignore storage failures.
+      }
+    };
+    window.addEventListener("scroll", save, { passive: true });
+    return () => window.removeEventListener("scroll", save);
+  }, [pathname]);
+
+  useEffect(() => {
+    const restore = () => {
+      try {
+        const raw = window.sessionStorage.getItem(`gad-scroll:${window.location.pathname}`);
+        if (!raw) return;
+        const top = Number(raw) || 0;
+        requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, top)));
+      } catch {
+        // Ignore storage failures.
+      }
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
 
   return (
     <>
@@ -842,11 +872,13 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
             </div>
           )}
 
-          <main className="app-main">{children}</main>
-          <footer className="site-footer">
-            <span>© {new Date().getFullYear()} GAD&apos;S PROJECT</span>
-            <span>Made by Programmer Ishimwe Fabrice</span>
-          </footer>
+          <main className={cx("app-main", immersive && "app-main-immersive")}>{children}</main>
+          {!immersive && (
+            <footer className="site-footer">
+              <span>© {new Date().getFullYear()} GAD&apos;S PROJECT</span>
+              <span>Made by Programmer Ishimwe Fabrice</span>
+            </footer>
+          )}
         </div>
 
         <MusicDock />

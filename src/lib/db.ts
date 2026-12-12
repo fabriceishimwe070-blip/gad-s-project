@@ -410,6 +410,27 @@ export async function saveUploadChunk(
   }
 }
 
+/**
+ * Report which pieces of an interrupted upload already reached the server.
+ * The browser keeps a stable id per file, so reselecting the same file after
+ * a lost connection only sends the missing parts.
+ */
+export async function listUploadChunks(uploadId: string, totalChunks: number): Promise<number[]> {
+  diskUploadCheck();
+  if (!UPLOAD_ID.test(uploadId)) throw new Error("Invalid upload id.");
+  if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_CHUNKS) {
+    throw new Error("Invalid chunk count.");
+  }
+  const dir = path.join(CHUNK_ROOT, uploadId);
+  const names = await fs.readdir(dir).catch(() => [] as string[]);
+  const completed = new Set<number>();
+  for (const name of names) {
+    const index = Number(name);
+    if (Number.isInteger(index) && index >= 0 && index < totalChunks) completed.add(index);
+  }
+  return [...completed].sort((a, b) => a - b);
+}
+
 export async function finalizeChunkedUpload(args: {
   uploadId: string;
   name: string;
@@ -423,6 +444,23 @@ export async function finalizeChunkedUpload(args: {
   if (!UPLOAD_ID.test(args.uploadId)) throw new Error("Invalid upload id.");
   if (!Number.isInteger(args.totalChunks) || args.totalChunks < 1 || args.totalChunks > MAX_CHUNKS) {
     throw new Error("Invalid chunk count.");
+  }
+
+  const marker = path.join(CHUNK_ROOT, `${args.uploadId}.done.json`);
+  const previous = await fs.readFile(marker, "utf8").catch(() => null);
+  if (previous) {
+    try {
+      const parsed = JSON.parse(previous) as { url?: string; key?: string; size?: number };
+      const stored = parsed.key ? path.join(process.cwd(), "public", "uploads", parsed.key) : "";
+      if (parsed.url && parsed.key && stored && (await fs.stat(stored).catch(() => null))?.isFile()) {
+        // A resend of an already finished file returns the stored object and
+        // clears any freshly written parts instead of creating a second copy.
+        await fs.rm(path.join(CHUNK_ROOT, args.uploadId), { recursive: true, force: true }).catch(() => undefined);
+        return { url: parsed.url, key: parsed.key, size: Number(parsed.size) || 0 };
+      }
+    } catch {
+      // Ignore a damaged marker and finish the upload normally.
+    }
   }
 
   const source = path.join(CHUNK_ROOT, args.uploadId);
@@ -451,7 +489,11 @@ export async function finalizeChunkedUpload(args: {
   }
 
   await fs.rm(source, { recursive: true, force: true }).catch(() => undefined);
-  return { url: `/api/media/${folder}/${filename}`, key, size };
+  const result = { url: `/api/media/${folder}/${filename}`, key, size };
+  // A retried finalize for the same file returns the original object instead
+  // of creating a second copy on disk.
+  await fs.writeFile(marker, JSON.stringify(result)).catch(() => undefined);
+  return result;
 }
 
 /* ----------------------------------------------------------------------------

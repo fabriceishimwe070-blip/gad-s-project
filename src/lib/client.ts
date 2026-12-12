@@ -299,119 +299,395 @@ export function watchUrl(item: { id: string }): string {
 }
 
 export type UploadKind = "video" | "image" | "audio" | "document";
-export type UploadProgress = (percent: number) => void;
+export type UploadProgressInfo = {
+  percent: number;
+  loaded: number;
+  total: number;
+  bytesPerSecond: number;
+  etaSeconds: number | null;
+};
+export type UploadProgress = (info: UploadProgressInfo) => void;
+export type UploadOptions = {
+  signal?: AbortSignal;
+  onResume?: (completedChunks: number, totalChunks: number) => void;
+};
 
-const LOCAL_CHUNK_BYTES = 8 * 1024 * 1024;
+// 4 MB pieces keep each request short enough that a dropped connection only
+// costs one small part. Up to three parts travel at the same time, which is
+// dramatically faster than a single sequential stream without flooding a
+// local Node process.
+const LOCAL_CHUNK_BYTES = 4 * 1024 * 1024;
+const LOCAL_CHUNK_CONCURRENCY = 3;
+const UPLOAD_RETRIES = 4;
 
-function newUploadId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`.replace(/[^a-f0-9]/gi, "").slice(0, 32);
+// A finished file is reused for the rest of the session. Re-selecting the same
+// photo or clip (for example after a form reset) never creates a second copy in
+// storage or sends the same bytes twice.
+const uploadCache = new Map<string, Promise<{ url: string; key: string }>>();
+
+/**
+ * Stable per-file id. The same file retried after a reload maps to the same
+ * server-side chunk directory, so completed parts are skipped instead of
+ * being uploaded again.
+ */
+function uploadIdFor(file: File): string {
+  const seed = `${file.name}|${file.size}|${file.lastModified}|${file.type}`;
+  let a = 0x811c9dc5;
+  let b = 0x1000193;
+  for (let index = 0; index < seed.length; index += 1) {
+    const code = seed.charCodeAt(index);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b + code, 0x85ebca6b);
+  }
+  const hex = (value: number) => (value >>> 0).toString(16).padStart(8, "0");
+  return `${hex(a)}${hex(b)}`;
 }
 
-async function readError(response: Response, fallback: string): Promise<string> {
-  const data = (await response.json().catch(() => null)) as { error?: string } | null;
-  return data?.error || fallback;
+function abortError(): DOMException {
+  return new DOMException("Upload cancelled.", "AbortError");
+}
+
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function withRetry<T>(
+  task: () => Promise<T>,
+  options: { signal?: AbortSignal; retries?: number; onRetry?: (attempt: number, error: unknown) => void }
+): Promise<T> {
+  const retries = options.retries ?? UPLOAD_RETRIES;
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    if (options.signal?.aborted) throw abortError();
+    try {
+      return await task();
+    } catch (error) {
+      lastError = error;
+      if (isAbortError(error) || options.signal?.aborted) throw error;
+      if (attempt === retries) break;
+      options.onRetry?.(attempt + 1, error);
+      await delay(Math.min(4000, 350 * 2 ** attempt), options.signal);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("The upload was interrupted.");
+}
+
+type XhrResult = { status: number; text: string };
+
+function xhrUpload(
+  url: string,
+  body: Blob,
+  headers: Record<string, string>,
+  onLoaded: (loaded: number) => void,
+  signal?: AbortSignal
+): Promise<XhrResult> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.withCredentials = true;
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+
+    const onAbort = () => xhr.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onLoaded(event.loaded);
+    };
+    xhr.onload = () => {
+      cleanup();
+      resolve({ status: xhr.status, text: xhr.responseText });
+    };
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error("Network error during upload."));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(abortError());
+    };
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(new Error("The upload timed out."));
+    };
+    xhr.send(body);
+  });
+}
+
+function responseError(text: string, status: number, fallback: string): string {
+  try {
+    const data = JSON.parse(text) as { error?: string };
+    if (data?.error) return data.error;
+  } catch {
+    // Not JSON.
+  }
+  return `${fallback} (${status}).`;
+}
+
+/** Shared real progress meter: measured bytes, measured speed, measured ETA. */
+function progressMeter(total: number, onProgress?: UploadProgress) {
+  const started = performance.now();
+  let lastAt = started;
+  let lastLoaded = 0;
+  let smoothed = 0;
+  let current = 0;
+  let finished = false;
+
+  const emit = (loaded: number) => {
+    const clamped = Math.max(0, Math.min(total, loaded));
+    current = clamped;
+    const now = performance.now();
+    const seconds = (now - lastAt) / 1000;
+    if (seconds >= 0.12) {
+      const instant = Math.max(0, (clamped - lastLoaded) / seconds);
+      // Measurement only: pause/backoff lowers the number instead of hiding it.
+      smoothed = instant > 0 ? (smoothed > 0 ? smoothed * 0.7 + instant * 0.3 : instant) : smoothed * 0.6;
+      lastLoaded = clamped;
+      lastAt = now;
+    }
+    onProgress?.({
+      percent: total > 0 ? Math.min(100, Math.round((clamped / total) * 1000) / 10) : 0,
+      loaded: clamped,
+      total,
+      bytesPerSecond: Math.round(smoothed),
+      etaSeconds: smoothed > 1024 ? Math.max(1, Math.round((total - clamped) / smoothed)) : null,
+    });
+  };
+
+  const heartbeat = setInterval(() => {
+    if (!finished) emit(current);
+  }, 500);
+
+  return {
+    update: emit,
+    done: () => {
+      finished = true;
+      clearInterval(heartbeat);
+      emit(total);
+    },
+    stop: () => {
+      finished = true;
+      clearInterval(heartbeat);
+    },
+  };
+}
+
+/** Server-side completed chunk list (used to resume interrupted uploads). */
+async function receivedChunks(uploadId: string, totalChunks: number, signal?: AbortSignal): Promise<Set<number>> {
+  try {
+    const response = await fetch(
+      `/api/upload/status?uploadId=${encodeURIComponent(uploadId)}&chunks=${totalChunks}`,
+      { credentials: "same-origin", signal }
+    );
+    if (!response.ok) return new Set();
+    const data = (await response.json()) as { completed?: number[] };
+    return new Set((data.completed || []).filter((index) => Number.isInteger(index)));
+  } catch {
+    return new Set();
+  }
 }
 
 /**
  * Upload via Vercel Blob client uploads (large, resumable, direct) when object
  * storage is configured, otherwise stream to local disk. Local files larger
- * than one chunk are sent in 8 MB pieces so Node's request timeout can never
- * cut a long upload off with "Failed to fetch".
+ * than one chunk are sent as parallel, retryable, resumable pieces so a long
+ * video never depends on one fragile request.
  */
 export async function uploadFile(
   file: File,
   kind: UploadKind,
   storage: "blob" | "local",
-  onProgress?: UploadProgress
+  onProgress?: UploadProgress,
+  options: UploadOptions = {}
 ): Promise<{ url: string; key: string }> {
-  if (storage === "blob") {
-    const { upload } = await import("@vercel/blob/client");
-    const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-    const blob = await upload(`${kind}s/${Date.now()}-${safe}`, file, {
-      access: "public",
-      handleUploadUrl: "/api/blob",
-      clientPayload: JSON.stringify({ kind }),
-      // Chunked, resumable upload: movies of tens of gigabytes go straight to
-      // Blob storage instead of through a serverless function body limit.
-      multipart: true,
-      onUploadProgress: onProgress
-        ? (event) => onProgress(Math.min(100, Math.round(event.percentage)))
-        : undefined,
-    });
-    return { url: blob.url, key: blob.pathname };
+  const cacheKey = `${storage}|${kind}|${file.name}|${file.size}|${file.lastModified}|${file.type}`;
+  const cached = uploadCache.get(cacheKey);
+  if (cached) {
+    if (options.signal?.aborted) throw abortError();
+    const result = await cached;
+    onProgress?.({ percent: 100, loaded: file.size, total: file.size, bytesPerSecond: 0, etaSeconds: 0 });
+    return result;
   }
-
-  if (file.size <= LOCAL_CHUNK_BYTES) {
-    const params = new URLSearchParams({ kind });
-    let response: Response;
-    try {
-      response = await fetch(`/api/upload?${params.toString()}`, {
-        method: "POST",
-        body: file,
-        headers: {
-          "x-file-name": encodeURIComponent(file.name),
-          "x-file-type": file.type || "application/octet-stream",
-        },
-        credentials: "same-origin",
-      });
-    } catch {
-      throw new Error("The upload was interrupted. Check your connection and try again.");
-    }
-    const data = (await response.json().catch(() => null)) as { url?: string; key?: string; error?: string } | null;
-    if (!response.ok || !data?.url || !data?.key) {
-      throw new Error(data?.error || `Upload failed (${response.status}).`);
-    }
-    onProgress?.(100);
-    return { url: data.url, key: data.key };
-  }
-
-  const uploadId = newUploadId();
-  const totalChunks = Math.ceil(file.size / LOCAL_CHUNK_BYTES);
-  for (let index = 0; index < totalChunks; index += 1) {
-    const chunk = file.slice(index * LOCAL_CHUNK_BYTES, Math.min(file.size, (index + 1) * LOCAL_CHUNK_BYTES));
-    const params = new URLSearchParams({
-      kind,
-      uploadId,
-      index: String(index),
-      chunks: String(totalChunks),
-    });
-    let response: Response;
-    try {
-      response = await fetch(`/api/upload/chunk?${params.toString()}`, {
-        method: "POST",
-        body: chunk,
-        headers: {
-          "x-file-name": encodeURIComponent(file.name),
-          "x-file-type": file.type || "application/octet-stream",
-        },
-        credentials: "same-origin",
-      });
-    } catch {
-      throw new Error(`Upload stopped at ${Math.round((index / totalChunks) * 100)}%. Check your connection and retry.`);
-    }
-    if (!response.ok) {
-      throw new Error(await readError(response, `Upload failed at part ${index + 1} of ${totalChunks}.`));
-    }
-    onProgress?.(Math.round(((index + 1) / totalChunks) * 100));
-  }
-
-  let complete: Response;
+  const task = performUpload(file, kind, storage, onProgress, options);
+  uploadCache.set(cacheKey, task);
   try {
-    complete = await fetch("/api/upload/complete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ uploadId, totalChunks, kind, name: file.name, type: file.type || "application/octet-stream" }),
-      credentials: "same-origin",
-    });
-  } catch {
-    throw new Error("All parts arrived, but the file could not be finished. Try again.");
+    return await task;
+  } catch (error) {
+    uploadCache.delete(cacheKey);
+    throw error;
   }
-  const data = (await complete.json().catch(() => null)) as { url?: string; key?: string; error?: string } | null;
-  if (!complete.ok || !data?.url || !data?.key) {
-    throw new Error(data?.error || "The upload could not be finished. Try again.");
+}
+
+async function performUpload(
+  file: File,
+  kind: UploadKind,
+  storage: "blob" | "local",
+  onProgress?: UploadProgress,
+  options: UploadOptions = {}
+): Promise<{ url: string; key: string }> {
+  const meter = progressMeter(file.size, onProgress);
+  try {
+    if (storage === "blob") {
+      const { upload } = await import("@vercel/blob/client");
+      const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
+      const blob = await upload(`${kind}s/${Date.now()}-${safe}`, file, {
+        access: "public",
+        handleUploadUrl: "/api/blob",
+        clientPayload: JSON.stringify({ kind }),
+        // Chunked, resumable upload: movies of tens of gigabytes go straight to
+        // Blob storage instead of through a serverless function body limit.
+        multipart: true,
+        abortSignal: options.signal,
+        onUploadProgress: (event) => {
+          const loaded = typeof event.loaded === "number" ? event.loaded : (event.percentage / 100) * file.size;
+          meter.update(loaded);
+        },
+      });
+      meter.done();
+      return { url: blob.url, key: blob.pathname };
+    }
+
+    if (file.size <= LOCAL_CHUNK_BYTES) {
+      const params = new URLSearchParams({ kind });
+      let completed: XhrResult | null = null;
+      await withRetry(async () => {
+        completed = await xhrUpload(
+          `/api/upload?${params.toString()}`,
+          file,
+          {
+            "x-file-name": encodeURIComponent(file.name),
+            "x-file-type": file.type || "application/octet-stream",
+          },
+          (loaded) => meter.update(loaded),
+          options.signal
+        );
+        if (completed.status >= 500) throw new Error(`Upload failed (${completed.status}).`);
+      }, { signal: options.signal });
+      const result = completed as XhrResult | null;
+      if (!result || result.status < 200 || result.status >= 300) {
+        throw new Error(responseError(result?.text || "", result?.status || 0, "Upload failed"));
+      }
+      const data = (() => {
+        try {
+          return JSON.parse(result.text) as { url?: string; key?: string };
+        } catch {
+          return null;
+        }
+      })();
+      if (!data?.url || !data?.key) throw new Error("Upload failed.");
+      meter.done();
+      return { url: data.url, key: data.key };
+    }
+
+    const uploadId = uploadIdFor(file);
+    const totalChunks = Math.ceil(file.size / LOCAL_CHUNK_BYTES);
+    const completed = await receivedChunks(uploadId, totalChunks, options.signal);
+    options.onResume?.(completed.size, totalChunks);
+
+    const loadedByChunk = new Map<number, number>();
+    let loadedTotal = 0;
+    for (const index of completed) {
+      const size = Math.min(LOCAL_CHUNK_BYTES, file.size - index * LOCAL_CHUNK_BYTES);
+      loadedByChunk.set(index, size);
+      loadedTotal += size;
+    }
+    meter.update(loadedTotal);
+
+    const missing: number[] = [];
+    for (let index = 0; index < totalChunks; index += 1) {
+      if (!completed.has(index)) missing.push(index);
+    }
+
+    let cursor = 0;
+    let failed = false;
+    const worker = async () => {
+      while (!failed && cursor < missing.length) {
+        const index = missing[cursor];
+        cursor += 1;
+        const start = index * LOCAL_CHUNK_BYTES;
+        const end = Math.min(file.size, start + LOCAL_CHUNK_BYTES);
+        const chunk = file.slice(start, end);
+        const params = new URLSearchParams({
+          kind,
+          uploadId,
+          index: String(index),
+          chunks: String(totalChunks),
+        });
+        try {
+          await withRetry(async () => {
+            const result = await xhrUpload(
+              `/api/upload/chunk?${params.toString()}`,
+              chunk,
+              {
+                "x-file-name": encodeURIComponent(file.name),
+                "x-file-type": file.type || "application/octet-stream",
+              },
+              (loaded) => {
+                loadedByChunk.set(index, Math.min(loaded, chunk.size));
+                meter.update([...loadedByChunk.values()].reduce((sum, value) => sum + value, 0));
+              },
+              options.signal
+            );
+            if (result.status < 200 || result.status >= 300) {
+              throw new Error(responseError(result.text, result.status, "A part of the upload failed"));
+            }
+            loadedByChunk.set(index, chunk.size);
+            loadedTotal = [...loadedByChunk.values()].reduce((sum, value) => sum + value, 0);
+            meter.update(loadedTotal);
+          }, { signal: options.signal });
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(LOCAL_CHUNK_CONCURRENCY, missing.length) }, () => worker()));
+
+    const complete = await withRetry(async () => {
+      const response = await fetch("/api/upload/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadId, totalChunks, kind, name: file.name, type: file.type || "application/octet-stream" }),
+        credentials: "same-origin",
+        signal: options.signal,
+      });
+      if (response.status >= 500) throw new Error(`Could not finish the upload (${response.status}).`);
+      return response;
+    }, { signal: options.signal });
+
+    const data = (await complete.json().catch(() => null)) as { url?: string; key?: string; error?: string } | null;
+    if (!complete.ok || !data?.url || !data?.key) {
+      throw new Error(data?.error || `The upload could not be finished (${complete.status}).`);
+    }
+    meter.done();
+    return { url: data.url, key: data.key };
+  } catch (error) {
+    meter.stop();
+    throw error;
   }
-  return { url: data.url, key: data.key };
 }
 
 export function readFileAsDataUrl(file: File): Promise<string> {

@@ -77,6 +77,7 @@ export function Modal({
   children,
   footer,
   wide,
+  bare,
 }: {
   title: string;
   subtitle?: string;
@@ -84,6 +85,7 @@ export function Modal({
   children: React.ReactNode;
   footer?: React.ReactNode;
   wide?: boolean;
+  bare?: boolean;
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -99,14 +101,18 @@ export function Modal({
   }, [onClose]);
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
-      <div className={cx("modal", wide && "wide")} onClick={(event) => event.stopPropagation()}>
-        <div className="modal-head">
-          <div>
-            <h2>{title}</h2>
-            {subtitle && <p className="muted">{subtitle}</p>}
+      <div className={cx("modal", wide && "wide", bare && "bare")} onClick={(event) => event.stopPropagation()}>
+        {bare ? (
+          <button type="button" className="icon-btn modal-float-close" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
+        ) : (
+          <div className="modal-head">
+            <div>
+              <h2>{title}</h2>
+              {subtitle && <p className="muted">{subtitle}</p>}
+            </div>
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
-        </div>
+        )}
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
@@ -134,6 +140,88 @@ function useApiData<T>(url: string | null) {
     void load();
   }, [load]);
   return { data, loading, error, reload: load, setData };
+}
+
+/**
+ * Cursor-paginated list used by the long-video feed, the vertical Shorts feed
+ * and the photo gallery. A late response can never overwrite a newer query.
+ */
+function useInfiniteFeed(base: string) {
+  const [items, setItems] = useState<Item[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  const [total, setTotal] = useState(0);
+  const cursor = useRef<string | null>(null);
+  const busy = useRef(false);
+  const finished = useRef(false);
+  const mounted = useRef(true);
+  const generation = useRef(0);
+
+  const load = useCallback(async () => {
+    if (busy.current || finished.current) return;
+    const request = generation.current;
+    busy.current = true;
+    setLoading(true);
+    setError("");
+    try {
+      const params = new URLSearchParams(base);
+      if (cursor.current) params.set("cursor", cursor.current);
+      const data = await api<{ items: Item[]; total?: number; nextCursor: string | null }>(`/api/content?${params.toString()}`);
+      if (!mounted.current || request !== generation.current) return;
+      if (typeof data.total === "number") setTotal(data.total);
+      setItems((previous) => {
+        const seen = new Set(previous.map((item) => item.id));
+        return [...previous, ...data.items.filter((item) => !seen.has(item.id))];
+      });
+      cursor.current = data.nextCursor;
+      if (!data.nextCursor) {
+        finished.current = true;
+        setDone(true);
+      }
+    } catch (caught) {
+      if (!mounted.current || request !== generation.current) return;
+      setError(caught instanceof Error ? caught.message : "Could not load productions.");
+    } finally {
+      if (request === generation.current) {
+        busy.current = false;
+        setLoading(false);
+      }
+    }
+  }, [base]);
+
+  useEffect(() => {
+    mounted.current = true;
+    generation.current += 1;
+    cursor.current = null;
+    finished.current = false;
+    busy.current = false;
+    setItems([]);
+    setDone(false);
+    setError("");
+    setTotal(0);
+    void load();
+    return () => {
+      mounted.current = false;
+    };
+  }, [base, load]);
+
+  return { items, setItems, loading, error, done, total, load };
+}
+
+/** Loads the next page when the sentinel approaches the viewport. */
+function useSentinel(load: () => void, enabled = true) {
+  const sentinel = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const element = sentinel.current;
+    if (!element || !enabled) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) load();
+    }, { rootMargin: "800px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [load, enabled]);
+  return sentinel;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -210,9 +298,10 @@ function PreviewThumb({ production, vertical, autoplay = false }: { production: 
 }
 
 export function ProductionCard({ production, autoplay = false, vertical = false }: { production: Item; autoplay?: boolean; vertical?: boolean }) {
+  const isShort = production.type === "HIGHLIGHT" || production.docLength === "SHORT";
   return (
-    <Link href={`/watch/${production.id}`} className="video-card" aria-label={production.title}>
-      <PreviewThumb production={production} autoplay={autoplay} vertical={vertical} />
+    <Link href={`/watch/${production.id}`} className={cx("video-card", isShort && "vertical-card")} aria-label={production.title}>
+      <PreviewThumb production={production} autoplay={autoplay} vertical={vertical || isShort} />
       <div className="card-body">
         <span className="owner-avatar">{production.type === "IMAGE" ? <Icon name="image" size={15} /> : <span>G</span>}</span>
         <div className="card-text">
@@ -268,74 +357,8 @@ function Shelf({ section }: { section: RecSection }) {
 /* -------------------------------------------------------------------------- */
 
 export function InfiniteGrid({ base, empty = "No published productions yet." }: { base: string; empty?: string }) {
-  const [items, setItems] = useState<Item[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [done, setDone] = useState(false);
-  const cursor = useRef<string | null>(null);
-  const busy = useRef(false);
-  const finished = useRef(false);
-  const mounted = useRef(true);
-  const generation = useRef(0);
-  const sentinel = useRef<HTMLDivElement | null>(null);
-
-  const load = useCallback(async () => {
-    if (busy.current || finished.current) return;
-    const request = generation.current;
-    busy.current = true;
-    setLoading(true);
-    setError("");
-    try {
-      const params = new URLSearchParams(base);
-      if (cursor.current) params.set("cursor", cursor.current);
-      const data = await api<{ items: Item[]; nextCursor: string | null }>(`/api/content?${params.toString()}`);
-      // Ignore results from an earlier tab/list so a late response cannot
-      // replace the current list after the filters change.
-      if (!mounted.current || request !== generation.current) return;
-      setItems((previous) => {
-        const seen = new Set(previous.map((item) => item.id));
-        return [...previous, ...data.items.filter((item) => !seen.has(item.id))];
-      });
-      cursor.current = data.nextCursor;
-      if (!data.nextCursor) {
-        finished.current = true;
-        setDone(true);
-      }
-    } catch (caught) {
-      if (!mounted.current || request !== generation.current) return;
-      setError(caught instanceof Error ? caught.message : "Could not load productions.");
-    } finally {
-      if (request === generation.current) {
-        busy.current = false;
-        setLoading(false);
-      }
-    }
-  }, [base]);
-
-  useEffect(() => {
-    mounted.current = true;
-    generation.current += 1;
-    cursor.current = null;
-    finished.current = false;
-    busy.current = false;
-    setItems([]);
-    setDone(false);
-    setError("");
-    void load();
-    return () => {
-      mounted.current = false;
-    };
-  }, [base, load]);
-
-  useEffect(() => {
-    const element = sentinel.current;
-    if (!element) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting) void load();
-    }, { rootMargin: "700px" });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [load]);
+  const { items, loading, error, done, load } = useInfiniteFeed(base);
+  const sentinel = useSentinel(load);
 
   return (
     <>
@@ -357,61 +380,54 @@ export function InfiniteGrid({ base, empty = "No published productions yet." }: 
 /* Home                                                                       */
 /* -------------------------------------------------------------------------- */
 
-export function HomePage() {
-  const feed = useApiData<{ items: Item[] }>("/api/content?type=VIDEO,HIGHLIGHT,DOCUMENTARY&docLength=LONG&limit=24&sort=newest");
-  const shorts = useApiData<{ items: Item[] }>("/api/content?shorts=1&limit=10");
-  const shortsItems = shorts.data?.items || [];
+/** Long-form productions only. Shorts and photographs have their own feeds. */
+const LONG_FEED = "type=VIDEO,DOCUMENTARY&docLength=LONG&limit=18";
+const HOME_SORTS = [
+  { key: "newest", label: "Latest" },
+  { key: "popular", label: "Popular" },
+  { key: "oldest", label: "Oldest" },
+] as const;
 
-  const videos = useMemo(() => {
-    const shortIds = new Set(shortsItems.map((item) => item.id));
-    return (feed.data?.items || []).filter((item) => item.docLength !== "SHORT" && !shortIds.has(item.id));
-  }, [feed.data, shortsItems]);
-  const loading = feed.loading;
-  const error = feed.error;
+export function HomePage() {
+  const [sort, setSort] = useState<string>("newest");
 
   return (
     <div className="page home-page">
       <div className="home-chips">
         <Link href="/" className="chip active">All</Link>
-        <Link href="/live" className="chip"><span className="live-dot on" /> Live now</Link>
+        <Link href="/shorts" className="chip"><Icon name="highlights" size={14} /> Shorts</Link>
         <Link href="/videos" className="chip">Long videos</Link>
-        <Link href="/shorts" className="chip">Shorts</Link>
+        <Link href="/images" className="chip">Images</Link>
+        <Link href="/following" className="chip">Following</Link>
+        <Link href="/live" className="chip"><span className="live-dot on" /> Live</Link>
         <Link href="/images?collection=Fashion" className="chip">Fashion</Link>
         <Link href="/images?collection=Commercial" className="chip">Commercial</Link>
         <Link href="/images?collection=Sports" className="chip">Sports</Link>
       </div>
 
-      {loading && <Loading label="Loading feed…" />}
-      {error && <ErrorState message={error} retry={feed.reload} />}
-
-      {!loading && !error && videos.length === 0 && (
-        <EmptyState title="No long videos published yet" />
-      )}
-
-      {videos.length > 0 && (
-        <div className="feed-grid home-grid">
-          {videos.map((item) => (
-            <ProductionCard key={item.id} production={item} autoplay />
+      <div className="home-head">
+        <div>
+          <h1>Recommended</h1>
+          <p className="muted small">Latest uploads from GAD&apos;S PROJECT</p>
+        </div>
+        <div className="home-sort" role="tablist" aria-label="Sort long videos">
+          {HOME_SORTS.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              role="tab"
+              aria-selected={sort === option.key}
+              className={cx("chip", sort === option.key && "active")}
+              onClick={() => setSort(option.key)}
+            >
+              {option.label}
+            </button>
           ))}
         </div>
-      )}
+      </div>
 
-      {shortsItems.length > 0 && (
-        <section className="home-shelf">
-          <div className="section-head">
-            <div>
-              <h2><Icon name="highlights" size={18} /> Shorts</h2>
-            </div>
-            <Link href="/shorts" className="btn">Open shorts</Link>
-          </div>
-          <div className="shelf-track shorts-shelf">
-            {shortsItems.map((item) => (
-              <ProductionCard key={item.id} production={item} vertical autoplay />
-            ))}
-          </div>
-        </section>
-      )}
-
+      {/* Shorts are intentionally excluded: type=VIDEO,DOCUMENTARY + docLength=LONG. */}
+      <InfiniteGrid base={`${LONG_FEED}&sort=${sort}`} empty="No long videos published yet." />
     </div>
   );
 }
@@ -432,9 +448,8 @@ export function SectionListPage({
   documentary?: boolean;
 }) {
   const [sort, setSort] = useState("newest");
-  const [length, setLength] = useState("ALL");
   const params = new URLSearchParams({ type, limit: "12", sort });
-  if (documentary && length !== "ALL") params.set("docLength", length);
+  if (documentary) params.set("docLength", "LONG");
   const base = params.toString();
 
   return (
@@ -445,15 +460,6 @@ export function SectionListPage({
           <h1>{title}</h1>
         </div>
         <div className="head-tools">
-          {documentary && (
-            <div className="segmented">
-              {["ALL", "SHORT", "LONG"].map((value) => (
-                <button key={value} type="button" className={cx(length === value && "active")} onClick={() => setLength(value)}>
-                  {value === "ALL" ? "All" : value === "SHORT" ? "Short" : "Long"}
-                </button>
-              ))}
-            </div>
-          )}
           <select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort productions">
             <option value="newest">Newest first</option>
             <option value="popular">Most viewed</option>
@@ -468,90 +474,59 @@ export function SectionListPage({
 }
 
 export function VideosPage() {
-  const [length, setLength] = useState<"LONG" | "SHORT">("LONG");
+  const [sort, setSort] = useState("newest");
+  const base = `type=VIDEO,DOCUMENTARY&docLength=LONG&limit=18&sort=${sort}`;
   return (
     <div className="page">
       <header className="page-head">
         <div>
-          <span className="eyebrow">Videos</span>
-          <h1>{length === "LONG" ? "Long videos" : "Shorts"}</h1>
+          <span className="eyebrow">Long form</span>
+          <h1>Long videos</h1>
         </div>
         <div className="head-tools">
-          <div className="segmented">
-            <button type="button" className={cx(length === "LONG" && "active")} onClick={() => setLength("LONG")}>Long videos</button>
-            <button type="button" className={cx(length === "SHORT" && "active")} onClick={() => setLength("SHORT")}>Shorts</button>
-          </div>
-          {length === "SHORT" && <Link href="/shorts" className="btn"><Icon name="play" size={16} /> Open shorts</Link>}
+          <select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort videos">
+            <option value="newest">Newest first</option>
+            <option value="popular">Most viewed</option>
+            <option value="oldest">Oldest first</option>
+            <option value="title">Title A–Z</option>
+          </select>
         </div>
       </header>
-      <InfiniteGrid
-        base={length === "LONG" ? "type=VIDEO&limit=12&docLength=LONG" : "shorts=1&limit=12"}
-        empty={length === "LONG" ? "No long videos published yet" : "No short videos published yet"}
-      />
+      <InfiniteGrid base={base} empty="No long videos published yet." />
     </div>
   );
 }
 
 export function ShortsPage() {
-  const { data, loading, error, reload } = useApiData<{ items: Item[] }>("/api/content?shorts=1&limit=24");
-  const [index, setIndex] = useState(0);
-  const items = data?.items || [];
-  const current = items[Math.min(index, Math.max(0, items.length - 1))];
+  return <ShortsFeed scope="ALL" title="Shorts" />;
+}
 
-  useEffect(() => {
-    if (index > 0 && index >= items.length) setIndex(Math.max(0, items.length - 1));
-  }, [index, items.length]);
-
+export function FollowingPage() {
+  const following = useFollowing();
   return (
-    <div className="page shorts-page">
+    <div className="page">
       <header className="page-head">
         <div>
-          <span className="eyebrow">Vertical</span>
-          <h1>Shorts</h1>
+          <span className="eyebrow">Subscriptions</span>
+          <h1>Following</h1>
         </div>
-        <div className="head-tools">
-          <Link href="/videos" className="btn">Long videos</Link>
-        </div>
+        <div className="head-tools"><FollowButton /></div>
       </header>
-
-      {loading && <Loading label="Loading shorts…" />}
-      {error && <ErrorState message={error} retry={reload} />}
-      {!loading && !error && items.length === 0 && <EmptyState title="No shorts published yet" />}
-
-      {current && (
-        <div className="shorts-layout">
-          <div className="shorts-stage">
-            <div className="shorts-frame">
-              {current.mediaUrl ? (
-                <video key={current.id} src={current.mediaUrl} poster={current.thumbnailUrl || undefined} controls autoPlay muted loop playsInline />
-              ) : (
-                <div className="thumb-fallback"><Icon name="play" size={34} /></div>
-              )}
-              <div className="shorts-overlay">
-                <strong>{current.title}</strong>
-                <p>{fmtCount(current.viewCount)} views · {fmtDate(current.publishedAt)}</p>
-                <div className="shorts-actions">
-                  <LikeButton production={current} />
-                  <ShareButton production={current} />
-                  <Link href={`/watch/${current.id}`} className="btn small"><Icon name="play" size={14} /> Watch</Link>
-                </div>
-              </div>
-            </div>
-            <div className="shorts-nav">
-              <button type="button" className="btn" disabled={index === 0} onClick={() => setIndex((value) => Math.max(0, value - 1))}>Previous</button>
-              <span className="muted small">{index + 1} / {items.length}</span>
-              <button type="button" className="btn" disabled={index >= items.length - 1} onClick={() => setIndex((value) => Math.min(items.length - 1, value + 1))}>Next</button>
-            </div>
-          </div>
-          <aside className="shorts-rail">
-            {items.map((item, itemIndex) => (
-              <button key={item.id} type="button" className={cx("shorts-thumb", itemIndex === index && "active")} onClick={() => setIndex(itemIndex)}>
-                {item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" loading="lazy" /> : <span className="thumb-fallback"><Icon name="play" size={16} /></span>}
-                <span>{item.title}</span>
-              </button>
-            ))}
-          </aside>
+      <div className="follow-channel">
+        <span className="owner-avatar large"><span>G</span></span>
+        <div>
+          <strong>GAD&apos;S PROJECT</strong>
+          <p className="muted small">Ishimwe Fabrice · {following ? "Following" : "Not following"}</p>
         </div>
+      </div>
+      {following ? (
+        <InfiniteGrid base={LONG_FEED} empty="No long videos published yet." />
+      ) : (
+        <EmptyState
+          title="Follow GAD'S PROJECT"
+          body="New long videos and shorts will appear here."
+          action={<FollowButton />}
+        />
       )}
     </div>
   );
@@ -635,6 +610,72 @@ export function SearchPage() {
 /* Likes, share, download, comments                                           */
 /* -------------------------------------------------------------------------- */
 
+const FOLLOW_KEY = "gad-following";
+
+function readFollowing(): boolean {
+  try {
+    return window.localStorage.getItem(FOLLOW_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function useFollowing(): boolean {
+  const [following, setFollowing] = useState(false);
+  useEffect(() => {
+    const sync = () => setFollowing(readFollowing());
+    sync();
+    window.addEventListener("gad-follow", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("gad-follow", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+  return following;
+}
+
+export function FollowButton({ compact = false }: { compact?: boolean }) {
+  const { toast } = useApp();
+  const [following, setFollowing] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    setFollowing(readFollowing());
+    setReady(true);
+    const sync = () => setFollowing(readFollowing());
+    window.addEventListener("gad-follow", sync);
+    return () => window.removeEventListener("gad-follow", sync);
+  }, []);
+
+  const toggle = () => {
+    const next = !following;
+    try {
+      window.localStorage.setItem(FOLLOW_KEY, next ? "1" : "0");
+    } catch {
+      // Storage can be unavailable in private mode; keep the session state.
+    }
+    setFollowing(next);
+    window.dispatchEvent(new Event("gad-follow"));
+    toast(next ? "Following GAD'S PROJECT." : "Unfollowed GAD'S PROJECT.", next ? "success" : "info");
+  };
+
+  return (
+    <button
+      type="button"
+      className={cx("action-btn follow-btn", following && "active")}
+      onClick={toggle}
+      disabled={!ready}
+      aria-pressed={following}
+      aria-label={following ? "Following GAD'S PROJECT" : "Follow GAD'S PROJECT"}
+      title={following ? "Following GAD'S PROJECT" : "Follow GAD'S PROJECT"}
+    >
+      <Icon name={following ? "check" : "plus"} size={compact ? 16 : 18} />
+      {!compact && <span>{following ? "Following" : "Follow"}</span>}
+    </button>
+  );
+}
+
 export function LikeButton({ production, initialLiked = false, showCount = true }: { production: Item; initialLiked?: boolean; showCount?: boolean }) {
   const { user, toast } = useApp();
   const [liked, setLiked] = useState(initialLiked);
@@ -696,8 +737,55 @@ export function ShareButton({ production, label = true }: { production: Item; la
     }
   };
   return (
-    <button type="button" className="action-btn" onClick={share}>
+    <button type="button" className="action-btn" onClick={share} aria-label="Share" title="Share">
       <Icon name="share" size={18} />{label && <span>Share</span>}
+    </button>
+  );
+}
+
+const SAVED_PHOTOS_KEY = "gad-saved-photos";
+
+function readSavedPhotos(): Set<string> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(SAVED_PHOTOS_KEY) || "[]") as unknown;
+    return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function SaveButton({ production }: { production: Item }) {
+  const { toast } = useApp();
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setSaved(readSavedPhotos().has(production.id));
+  }, [production.id]);
+
+  const toggle = () => {
+    const current = readSavedPhotos();
+    const next = !current.has(production.id);
+    if (next) current.add(production.id);
+    else current.delete(production.id);
+    try {
+      window.localStorage.setItem(SAVED_PHOTOS_KEY, JSON.stringify([...current]));
+    } catch {
+      // Private mode can reject storage; keep the visible state for this view.
+    }
+    setSaved(next);
+    toast(next ? "Saved to your library." : "Removed from your library.", next ? "success" : "info");
+  };
+
+  return (
+    <button
+      type="button"
+      className={cx("action-btn", saved && "liked")}
+      onClick={toggle}
+      aria-pressed={saved}
+      aria-label={saved ? "Remove from saved" : "Save"}
+      title={saved ? "Remove from saved" : "Save"}
+    >
+      <Icon name="star" size={18} />
     </button>
   );
 }
@@ -872,7 +960,10 @@ function VideoPlayer({ production }: { production: Detail }) {
   const [speed, setSpeed] = useState(1);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(production.duration || 0);
+  const [paused, setPaused] = useState(true);
+  const [muted, setMuted] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playerRef = useRef<HTMLDivElement>(null);
   const tracked = useRef(false);
   const current = parts[partIndex];
   const src = current?.mediaUrl || production.mediaUrl || "";
@@ -890,6 +981,43 @@ function VideoPlayer({ production }: { production: Detail }) {
     setTime(0);
   }, [production.id]);
 
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) void video.play().catch(() => undefined);
+    else video.pause();
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = !video.muted;
+    setMuted(video.muted);
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const player = playerRef.current;
+    if (!player) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await player.requestFullscreen();
+    } catch {
+      toast("Full screen is not available here.", "info");
+    }
+  }, [toast]);
+
+  const togglePip = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else if (document.pictureInPictureEnabled) await video.requestPictureInPicture();
+      else toast("Picture-in-picture is not supported here.", "info");
+    } catch {
+      toast("Picture-in-picture is unavailable.", "error");
+    }
+  }, [toast]);
+
   const seek = (seconds: number) => {
     const video = videoRef.current;
     if (!video) return;
@@ -897,9 +1025,60 @@ function VideoPlayer({ production }: { production: Detail }) {
     void video.play().catch(() => undefined);
   };
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName) || target.isContentEditable)) return;
+      const video = videoRef.current;
+      if (!video) return;
+      switch (event.key.toLowerCase()) {
+        case " ":
+        case "k":
+          event.preventDefault();
+          togglePlay();
+          break;
+        case "arrowleft":
+        case "j":
+          event.preventDefault();
+          video.currentTime = Math.max(0, video.currentTime - 5);
+          break;
+        case "arrowright":
+        case "l":
+          event.preventDefault();
+          video.currentTime = Math.min(video.duration || video.currentTime + 5, video.currentTime + 5);
+          break;
+        case "arrowup":
+          event.preventDefault();
+          video.volume = Math.min(1, video.volume + 0.1);
+          break;
+        case "arrowdown":
+          event.preventDefault();
+          video.volume = Math.max(0, video.volume - 0.1);
+          break;
+        case "m":
+          event.preventDefault();
+          toggleMute();
+          break;
+        case "f":
+          event.preventDefault();
+          void toggleFullscreen();
+          break;
+        case "p":
+          event.preventDefault();
+          void togglePip();
+          break;
+        default:
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [togglePlay, toggleMute, toggleFullscreen, togglePip]);
+
   return (
-    <div className="player-wrap">
-      <div className="player">
+    <div className="player-wrap" tabIndex={0} aria-label="Video player">
+      <div className="player" ref={playerRef}>
         {src ? (
           <video
             key={src}
@@ -908,7 +1087,9 @@ function VideoPlayer({ production }: { production: Detail }) {
             playsInline
             preload="metadata"
             poster={poster}
-            onPlay={trackView}
+            onPlay={() => { setPaused(false); trackView(); }}
+            onPause={() => setPaused(true)}
+            onVolumeChange={(event) => setMuted(event.currentTarget.muted)}
             onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
             onLoadedMetadata={(event) => {
               setDuration(event.currentTarget.duration || production.duration || 0);
@@ -929,6 +1110,18 @@ function VideoPlayer({ production }: { production: Detail }) {
 
       <div className="player-tools">
         <div className="player-tools-left">
+          <button type="button" className="action-btn" onClick={togglePlay} aria-label={paused ? "Play" : "Pause"}>
+            <Icon name={paused ? "play" : "pause"} size={16} />
+          </button>
+          <button type="button" className="action-btn" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"}>
+            <Icon name={muted ? "audio" : "volume"} size={16} />
+          </button>
+          <button type="button" className="action-btn" onClick={() => void togglePip()} aria-label="Picture in picture">
+            <Icon name="video" size={16} /> PiP
+          </button>
+          <button type="button" className="action-btn" onClick={() => void toggleFullscreen()} aria-label="Full screen">
+            <Icon name="eye" size={16} /> Full screen
+          </button>
           {parts.length > 1 && (
             <label className="inline-field">
               <span>Part</span>
@@ -1060,7 +1253,11 @@ export function WatchPage({ id }: { id: string }) {
             <VideoPlayer production={production} />
           ) : production.type === "IMAGE" ? (
             <div className="watch-image">
-              <img src={production.mediaUrl || production.thumbnailUrl || ""} alt={production.title} />
+              {production.mediaUrl || production.thumbnailUrl ? (
+                <img src={production.mediaUrl || production.thumbnailUrl || ""} alt={production.title} />
+              ) : (
+                <div className="player-placeholder"><Icon name="image" size={36} /><p>No image file attached.</p></div>
+              )}
             </div>
           ) : (
             <div className="watch-audio">
@@ -1108,6 +1305,7 @@ export function WatchPage({ id }: { id: string }) {
                 <p className="muted small">Ishimwe Fabrice</p>
               </div>
               <div className="watch-channel-actions">
+                <FollowButton />
                 <Link href="/portfolio" className="btn">Portfolio</Link>
               </div>
             </div>
@@ -1170,18 +1368,6 @@ export function WatchPage({ id }: { id: string }) {
         </aside>
       </div>
 
-      {data.related.length > 0 && (
-        <section className="watch-more">
-          <div className="section-head">
-            <h2>More in {production.category}</h2>
-            <Link href={section.href} className="btn">View all</Link>
-          </div>
-          <div className="watch-more-grid">
-            {data.related.slice(0, 3).map((item) => <ProductionCard key={item.id} production={item as Item} />)}
-          </div>
-        </section>
-      )}
-
       {infoOpen && (
         <Modal title="Production information" onClose={() => setInfoOpen(false)} footer={<button className="btn" onClick={() => setInfoOpen(false)}>Close</button>}>
           <dl className="info-list">
@@ -1204,73 +1390,134 @@ export function WatchPage({ id }: { id: string }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Highlights                                                                 */
+/* Shorts                                                                     */
 /* -------------------------------------------------------------------------- */
 
 function ShortItem({ production, index, active, onActive }: { production: Item; index: number; active: boolean; onActive: (index: number) => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const [muted, setMuted] = useState(true);
+  const [paused, setPaused] = useState(true);
+  const [progress, setProgress] = useState(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const item = production;
+  const tag = (item.category || "GAD'S").replace(/[^a-zA-Z0-9]+/g, "");
+
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    video.muted = muted;
+  }, [muted]);
 
   useEffect(() => {
     const video = ref.current;
     if (!video) return;
     if (active) {
       video.currentTime = 0;
-      video.muted = muted;
-      void video.play().catch(() => undefined);
+      setProgress(0);
+      void video.play().then(() => setPaused(false)).catch(() => setPaused(true));
     } else {
       video.pause();
     }
-  }, [active, muted]);
+  }, [active]);
 
   useEffect(() => {
     const element = articleRef.current;
     if (!element) return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && entries[0].intersectionRatio > 0.65) onActive(index);
-    }, { threshold: [0.3, 0.65, 0.95] });
+      const entry = entries[0];
+      if (entry.isIntersecting && entry.intersectionRatio >= 0.6) onActive(index);
+    }, { threshold: [0.2, 0.6, 0.9] });
     observer.observe(element);
     return () => observer.disconnect();
   }, [index, onActive]);
 
+  const togglePlay = () => {
+    const video = ref.current;
+    if (!video) return;
+    if (video.paused) {
+      void video.play().then(() => setPaused(false)).catch(() => undefined);
+    } else {
+      video.pause();
+      setPaused(true);
+    }
+  };
+
   return (
-    <article className="short" ref={articleRef}>
-      {item.mediaUrl ? (
-        <video ref={ref} src={item.mediaUrl} poster={item.thumbnailUrl || undefined} loop playsInline muted={muted} preload="metadata" onClick={() => setMuted((value) => !value)} />
-      ) : (
-        <div className="short-placeholder"><Icon name="highlights" size={40} /><p>Video file missing.</p></div>
-      )}
-      <div className="short-shade" />
-      <button type="button" className="short-mute" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute" : "Mute"}>
-        <Icon name={muted ? "volume" : "audio"} size={18} /> {muted ? "Tap to unmute" : "Mute"}
-      </button>
-      <div className="short-rail">
-        <LikeButton production={item} />
-        <button type="button" className="action-btn" onClick={() => setCommentsOpen(true)}><Icon name="comment" size={18} /><span>{fmtCount(item.commentCount)}</span></button>
-        <ShareButton production={item} label={false} />
-        {item.downloadAllowed && <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)}><Icon name="download" size={18} /></button>}
-        <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)}><Icon name="image" size={18} /></button>
-        <Link href={`/watch/${item.id}`} className="action-btn"><Icon name="play" size={18} /></Link>
-      </div>
-      <div className="short-info">
-        <Link href="/portfolio" className="short-owner"><span className="owner-avatar"><span>G</span></span> GAD&apos;S PROJECT</Link>
-        <h2>{item.title}</h2>
-        <p>{item.description || item.category}</p>
-        <span className="category-chip">{item.category}</span>
-      </div>
-      {infoOpen && (
-        <div className="short-info-panel">
-          <h3>{item.title}</h3>
-          <p>{item.description || "No description."}</p>
-          <p className="muted small">{fmtDate(item.publishedAt)} · {fmtCount(item.viewCount)} views · {typeLabel(item.type)}</p>
-          <button type="button" className="link-btn" onClick={() => setInfoOpen(false)}>Hide</button>
+    <article className={cx("short", active && "active")} ref={articleRef} aria-label={item.title}>
+      <div className="short-inner">
+        {item.mediaUrl ? (
+          <video
+            ref={ref}
+            src={item.mediaUrl}
+            poster={item.thumbnailUrl || undefined}
+            loop
+            playsInline
+            muted={muted}
+            preload="metadata"
+            onClick={togglePlay}
+            onPlay={() => setPaused(false)}
+            onPause={() => setPaused(true)}
+            onTimeUpdate={(event) => {
+              const video = event.currentTarget;
+              if (video.duration > 0) setProgress((video.currentTime / video.duration) * 100);
+            }}
+          />
+        ) : (
+          <div className="short-placeholder"><Icon name="highlights" size={40} /><p>Video unavailable.</p></div>
+        )}
+
+        <div className="short-shade" />
+
+        {paused && active && (
+          <button type="button" className="short-play" onClick={togglePlay} aria-label="Play short">
+            <Icon name="play" size={30} />
+          </button>
+        )}
+
+        <div className="short-top">
+          <span className="short-index">{index + 1}</span>
+          <button type="button" className="short-sound" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute" : "Mute"}>
+            <Icon name={muted ? "audio" : "volume"} size={17} />
+            {muted ? "Sound off" : "Sound on"}
+          </button>
         </div>
-      )}
+
+        <div className="short-rail">
+          <LikeButton production={item} />
+          <button type="button" className="action-btn" onClick={() => setCommentsOpen(true)} aria-label="Comments">
+            <Icon name="comment" size={18} /><span>{fmtCount(item.commentCount)}</span>
+          </button>
+          <ShareButton production={item} label={false} />
+          <FollowButton compact />
+          {item.downloadAllowed && <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)} aria-label="Download"><Icon name="download" size={18} /></button>}
+          <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)} aria-label="Information"><Icon name="image" size={18} /></button>
+        </div>
+
+        <div className="short-info">
+          <Link href="/following" className="short-owner"><span className="owner-avatar"><span>G</span></span> GAD&apos;S PROJECT</Link>
+          <h2>{item.title}</h2>
+          <p>{item.description || item.category}</p>
+          <div className="short-tags">
+            <span>#{tag || "GAD"}</span>
+            <span>{fmtCount(item.viewCount)} views</span>
+          </div>
+        </div>
+
+        {infoOpen && (
+          <div className="short-info-panel">
+            <h3>{item.title}</h3>
+            <p>{item.description || "No description."}</p>
+            <p className="muted small">{fmtDate(item.publishedAt)} · {fmtCount(item.viewCount)} views · {typeLabel(item.type)}</p>
+            <button type="button" className="link-btn" onClick={() => setInfoOpen(false)}>Hide</button>
+          </div>
+        )}
+
+        <div className="short-progress" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} /></div>
+      </div>
+
       {commentsOpen && (
         <Modal title="Comments" subtitle={item.title} onClose={() => setCommentsOpen(false)}>
           <CommentsPanel productionId={item.id} compact />
@@ -1281,28 +1528,47 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
   );
 }
 
-export function HighlightsPage() {
-  const { data, loading, error, reload } = useApiData<{ items: Item[] }>("/api/content?type=HIGHLIGHT&limit=24");
+function ShortsFeed({ scope, title }: { scope: "ALL" | "HIGHLIGHT"; title: string }) {
+  const base = scope === "HIGHLIGHT" ? "type=HIGHLIGHT&limit=8&sort=newest" : "shorts=1&limit=8&sort=newest";
+  const { items, loading, error, done, load } = useInfiniteFeed(base);
   const [active, setActive] = useState(0);
   const activate = useCallback((index: number) => setActive(index), []);
-  if (loading) return <div className="page"><Loading label="Loading highlights…" /></div>;
-  if (error) return <div className="page"><ErrorState message={error} retry={reload} /></div>;
-  if (!data?.items.length) {
-    return <div className="page"><EmptyState title="No highlights yet" body="The owner has not published any short vertical productions." /></div>;
-  }
+  const sentinel = useSentinel(load, !done);
+
+  useEffect(() => {
+    if (active >= items.length) setActive(Math.max(0, items.length - 1));
+  }, [active, items.length]);
+
   return (
-    <div className="shorts-page">
+    <div className="shorts-page shorts-immersive">
       <div className="shorts-head">
-        <span className="eyebrow"><span className="live-dot" /> Highlights</span>
-        <span className="muted small">Scroll vertically · {data.items.length} shorts</span>
+        <span className="eyebrow"><span className="live-dot on" /> {title}</span>
+        <span className="shorts-counter">
+          {items.length > 0 ? `${Math.min(active + 1, items.length)} / ${items.length}${done ? "" : "+"}` : ""}
+        </span>
       </div>
-      <div className="shorts-feed">
-        {data.items.map((item, index) => (
+
+      <div className="shorts-feed" role="feed" aria-label={title}>
+        {items.map((item, index) => (
           <ShortItem key={item.id} production={item} index={index} active={index === active} onActive={activate} />
         ))}
+        <div ref={sentinel} className="shorts-sentinel">
+          {loading && <Loading label="Loading shorts…" />}
+          {error && !items.length && <ErrorState message={error} retry={load} />}
+          {done && items.length > 0 && <p className="muted small">End of feed</p>}
+          {!loading && !done && items.length > 0 && <button type="button" className="btn" onClick={load}>More shorts</button>}
+        </div>
       </div>
+
+      {!loading && !error && items.length === 0 && (
+        <div className="shorts-empty"><EmptyState title="No shorts published yet." /></div>
+      )}
     </div>
   );
+}
+
+export function HighlightsPage() {
+  return <ShortsFeed scope="HIGHLIGHT" title="Highlights" />;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1311,104 +1577,186 @@ export function HighlightsPage() {
 
 const PHOTO_COLLECTIONS = ["Fashion", "Commercial", "Sports"] as const;
 
+const photoCollection = (item: Item) => {
+  const value = (item as Item & { collection?: string | null }).collection;
+  // Older photographs without a collection belong to Fashion so the public
+  // gallery always has exactly three groups.
+  return PHOTO_COLLECTIONS.includes(value as typeof PHOTO_COLLECTIONS[number]) ? String(value) : "Fashion";
+};
+
 export function GalleryPage() {
   const searchParams = useSearchParams();
   const requested = searchParams.get("collection") || "";
-  const { data, loading, error, reload } = useApiData<{ items: Item[] }>("/api/content?type=IMAGE&limit=120");
-  const { user } = useApp();
+  const feed = useInfiniteFeed("type=IMAGE&limit=18&sort=newest");
+  const sentinel = useSentinel(feed.load, !feed.done);
+  const { user, config } = useApp();
   const [collection, setCollection] = useState<string>(PHOTO_COLLECTIONS.includes(requested as typeof PHOTO_COLLECTIONS[number]) ? requested : "ALL");
+  const [tab, setTab] = useState<"posts" | "tagged">("posts");
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [downloadOpen, setDownloadOpen] = useState(false);
 
   useEffect(() => {
     const value = searchParams.get("collection") || "";
     if (PHOTO_COLLECTIONS.includes(value as typeof PHOTO_COLLECTIONS[number])) setCollection(value);
+    setTab(searchParams.get("tab") === "tagged" ? "tagged" : "posts");
   }, [searchParams]);
 
-  const collectionOf = (item: Item) => {
-    const value = (item as Item & { collection?: string | null }).collection;
-    // Older photographs without a collection belong to Fashion so the public
-    // gallery always has exactly three groups.
-    return PHOTO_COLLECTIONS.includes(value as typeof PHOTO_COLLECTIONS[number]) ? String(value) : "Fashion";
-  };
-  const all = data?.items || [];
-  const groups = useMemo(
-    () => PHOTO_COLLECTIONS.map((name) => ({ name, items: all.filter((item) => collectionOf(item) === name) })),
-    [all]
-  );
-  const items = collection === "ALL" ? all : all.filter((item) => collectionOf(item) === collection);
+  const all = feed.items;
+  const tagged = useMemo(() => all.filter((item) => /#[\p{L}\d_]+/u.test(item.description || "")), [all]);
+  const scoped = tab === "tagged" ? tagged : all;
+  const items = collection === "ALL" ? scoped : scoped.filter((item) => photoCollection(item) === collection);
   const open = openIndex !== null ? items[openIndex] : null;
   const openAt = (item: Item) => setOpenIndex(items.findIndex((entry) => entry.id === item.id));
+  const handle = ((config.site.name || "GAD'S PROJECT").toLowerCase().replace(/[^a-z0-9]+/g, "") || "gadsproject");
+  const avatar = all.find((item) => item.thumbnailUrl)?.thumbnailUrl || all.find((item) => item.mediaUrl)?.mediaUrl || "";
+  const posts = feed.total || all.length;
+
+  useEffect(() => {
+    if (openIndex === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      event.preventDefault();
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      setOpenIndex((value) => (value === null ? null : (value + delta + items.length) % items.length));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openIndex, items.length]);
+
+  const step = (delta: number) => setOpenIndex((value) => (value === null ? null : (value + delta + items.length) % items.length));
 
   const renderGrid = (list: Item[]) => (
-    <div className="gallery-grid">
-      {list.map((item) => (
-        <button key={item.id} type="button" className="gallery-item" onClick={() => openAt(item)}>
-          {item.thumbnailUrl || item.mediaUrl ? <img src={item.thumbnailUrl || item.mediaUrl || ""} alt={item.title} loading="lazy" /> : <div className="thumb-fallback"><Icon name="image" size={30} /></div>}
-          <span className="gallery-overlay">
-            <strong>{item.title}</strong>
-            <small><Icon name="heart" size={13} /> {fmtCount(item.likeCount)} · <Icon name="comment" size={13} /> {fmtCount(item.commentCount)}</small>
-          </span>
-        </button>
-      ))}
+    <div className="ig-grid gallery-grid">
+      {list.map((item) => {
+        const src = item.thumbnailUrl || item.mediaUrl;
+        return (
+          <button key={item.id} type="button" className="ig-cell gallery-item" onClick={() => openAt(item)} aria-label={item.title}>
+            {src ? (
+              <img src={src} alt={item.title} loading="lazy" decoding="async" draggable={false} />
+            ) : (
+              <span className="ig-cell-empty thumb-fallback"><Icon name="image" size={28} /></span>
+            )}
+            <span className="ig-cell-overlay gallery-overlay">
+              <span><Icon name="heart" size={15} /> {fmtCount(item.likeCount)}</span>
+              <span><Icon name="comment" size={15} /> {fmtCount(item.commentCount)}</span>
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 
   return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <span className="eyebrow">Photography</span>
-          <h1>Photography</h1>
+    <div className="page gallery-page">
+      <header className="ig-profile">
+        <div className="ig-avatar">
+          {avatar ? <img src={avatar} alt="" /> : <span>{(config.site.name || "G").slice(0, 1).toUpperCase()}</span>}
         </div>
-        {user?.role === "OWNER" && <Link href="/studio/upload" className="btn btn-neon"><Icon name="upload" size={16} /> Upload images</Link>}
+        <div className="ig-profile-body">
+          <div className="ig-profile-row">
+            <h1>{handle}</h1>
+            <div className="ig-profile-actions">
+              {user?.role === "OWNER" ? (
+                <>
+                  <Link href="/studio/settings" className="btn small">Edit profile</Link>
+                  <Link href="/studio/upload" className="btn small btn-neon"><Icon name="upload" size={15} /> New post</Link>
+                </>
+              ) : (
+                <FollowButton />
+              )}
+            </div>
+          </div>
+          <div className="ig-stats">
+            <span><strong>{posts}</strong> posts</span>
+            <span><strong>{PHOTO_COLLECTIONS.length}</strong> collections</span>
+            <span><strong>{tagged.length}</strong> tagged</span>
+          </div>
+          <p className="ig-name">{config.site.ownerName || "Ishimwe Fabrice"}</p>
+          <p className="ig-bio">{config.site.tagline || "GAD'S PROJECT"}</p>
+        </div>
       </header>
-      <div className="filter-row">
-        <button type="button" className={cx("chip", collection === "ALL" && "active")} onClick={() => setCollection("ALL")}>All</button>
+
+      <nav className="ig-tabs" aria-label="Image sections">
+        <button type="button" className={cx(tab === "posts" && "active")} aria-selected={tab === "posts"} onClick={() => { setTab("posts"); setOpenIndex(null); }}>
+          <Icon name="image" size={16} /> Posts
+        </button>
+        <Link href="/shorts" className="ig-tab-link"><Icon name="highlights" size={16} /> Reels</Link>
+        <button type="button" className={cx(tab === "tagged" && "active")} aria-selected={tab === "tagged"} onClick={() => { setTab("tagged"); setOpenIndex(null); }}>
+          <Icon name="comment" size={16} /> Tagged
+        </button>
+      </nav>
+
+      <div className="ig-collections filter-row">
+        <button type="button" className={cx("chip", collection === "ALL" && "active")} onClick={() => { setCollection("ALL"); setOpenIndex(null); }}>All</button>
         {PHOTO_COLLECTIONS.map((value) => (
-          <button key={value} type="button" className={cx("chip", collection === value && "active")} onClick={() => setCollection(value)}>{value}</button>
+          <button key={value} type="button" className={cx("chip", collection === value && "active")} onClick={() => { setCollection(value); setOpenIndex(null); }}>{value}</button>
         ))}
       </div>
-      {loading && <Loading label="Loading photographs…" />}
-      {error && <ErrorState message={error} retry={reload} />}
-      {!loading && !error && items.length === 0 && <EmptyState title="No photographs published yet" />}
-      {!loading && !error && collection === "ALL" && groups.map((group) => (
-        <section className="photo-group" key={group.name}>
-          <div className="section-head">
-            <h2>{group.name}</h2>
-            <span className="muted small">{group.items.length}</span>
-          </div>
-          {group.items.length > 0 ? renderGrid(group.items) : <p className="muted small">No photographs in this collection yet.</p>}
-        </section>
-      ))}
-      {!loading && !error && collection !== "ALL" && renderGrid(items)}
+
+      {feed.loading && all.length === 0 && <Loading label="Loading images…" />}
+      {feed.error && <ErrorState message={feed.error} retry={feed.load} />}
+      {!feed.loading && !feed.error && items.length === 0 && (
+        <EmptyState title={tab === "tagged" ? "No tagged posts yet." : "No images published yet."} />
+      )}
+      {!feed.error && items.length > 0 && renderGrid(items)}
+
+      {!feed.error && tab === "posts" && all.length > 0 && (
+        <div ref={sentinel} className="feed-sentinel">
+          {feed.loading && <Loading label="Loading more…" />}
+          {feed.done && <p className="muted small">End of gallery</p>}
+          {!feed.loading && !feed.done && <button type="button" className="btn" onClick={feed.load}>Load more</button>}
+        </div>
+      )}
 
       {open && openIndex !== null && (
-        <Modal
-          title={open.title}
-          subtitle={open.description || open.category}
-          onClose={() => setOpenIndex(null)}
-          wide
-          footer={
-            <>
-              <div className="modal-foot-actions">
-                <LikeButton production={open} />
-                <ShareButton production={open} />
-                {open.downloadAllowed && <button type="button" className="btn" onClick={() => setDownloadOpen(true)}><Icon name="download" size={16} /> Request download</button>}
-              </div>
-              <div className="modal-nav">
-                <button type="button" className="btn" onClick={() => setOpenIndex((value) => (value === null ? null : (value - 1 + items.length) % items.length))}>Previous</button>
-                <button type="button" className="btn" onClick={() => setOpenIndex((value) => (value === null ? null : (value + 1) % items.length))}>Next</button>
-              </div>
-            </>
-          }
-        >
-          <div className="lightbox">
-            <img src={open.mediaUrl || open.thumbnailUrl || ""} alt={open.title} />
-            <div className="lightbox-meta">
-              <p className="muted small">{fmtDate(open.publishedAt)} · {fmtCount(open.viewCount)} views · {open.category}</p>
-              <CommentsPanel productionId={open.id} compact />
+        <Modal title={open.title} onClose={() => setOpenIndex(null)} wide bare>
+          <div className="ig-post">
+            <div className="ig-post-media">
+              {open.mediaUrl || open.thumbnailUrl ? (
+                <img src={open.mediaUrl || open.thumbnailUrl || ""} alt={open.title} />
+              ) : (
+                <div className="lightbox-empty"><Icon name="image" size={40} /><p className="muted small">No image file attached.</p></div>
+              )}
+              {items.length > 1 && (
+                <>
+                  <button type="button" className="ig-nav prev" onClick={() => step(-1)} aria-label="Previous"><Icon name="chevron" size={22} /></button>
+                  <button type="button" className="ig-nav next" onClick={() => step(1)} aria-label="Next"><Icon name="chevron" size={22} /></button>
+                </>
+              )}
             </div>
+
+            <aside className="ig-post-side">
+              <header className="ig-post-head">
+                <span className="ig-avatar tiny">{avatar ? <img src={avatar} alt="" /> : <span>{(config.site.name || "G").slice(0, 1).toUpperCase()}</span>}</span>
+                <div className="ig-post-author">
+                  <strong>{handle}</strong>
+                  <p>{config.site.ownerName || "Ishimwe Fabrice"}</p>
+                </div>
+                {user?.role === "OWNER" ? <Link href="/studio/content" className="btn small">Edit</Link> : <FollowButton compact />}
+              </header>
+
+              <div className="ig-post-scroll">
+                {open.description && (
+                  <div className="ig-caption"><strong>{handle}</strong> <span>{open.description}</span></div>
+                )}
+                <div className="ig-post-meta">
+                  <span>{fmtCount(open.likeCount)} likes</span>
+                  <span>{fmtCount(open.commentCount)} comments</span>
+                  <time dateTime={open.publishedAt || undefined}>{fmtDate(open.publishedAt)}</time>
+                </div>
+                <CommentsPanel productionId={open.id} compact />
+              </div>
+
+              <div className="ig-post-actions">
+                <LikeButton production={open} />
+                <button type="button" className="action-btn" aria-label="Comment" title="Comment" onClick={() => document.querySelector<HTMLTextAreaElement>(".ig-post .comment-form textarea")?.focus()}><Icon name="comment" size={18} /></button>
+                <ShareButton production={open} label={false} />
+                <SaveButton production={open} />
+                {open.downloadAllowed && (
+                  <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)} aria-label="Request download" title="Request download"><Icon name="download" size={18} /></button>
+                )}
+              </div>
+            </aside>
           </div>
         </Modal>
       )}

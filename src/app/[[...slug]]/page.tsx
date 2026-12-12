@@ -10,6 +10,7 @@ import {
   LibraryPage,
   LivePage,
   NotFound,
+  FollowingPage,
   PersonalizePage,
   SearchPage,
   SectionListPage,
@@ -53,9 +54,11 @@ function RouteView() {
     case "videos":
       return <VideosPage />;
     case "documentaries":
-      return <SectionListPage type="DOCUMENTARY" title="Documentaries" subtitle="Short and long-form documentary films." documentary />;
+      return <SectionListPage type="DOCUMENTARY" title="Documentaries" subtitle="Long-form documentary films." documentary />;
     case "images":
       return <GalleryPage />;
+    case "following":
+      return <FollowingPage />;
     case "audio":
       return <AudioPage />;
     case "search":
