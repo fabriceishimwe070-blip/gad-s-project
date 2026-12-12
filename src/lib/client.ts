@@ -18,7 +18,7 @@ export type UserPublic = {
 };
 
 export type ThemeConfig = {
-  mode: "dark" | "light";
+  mode: "dark" | "light" | "auto";
   bg: string;
   sidebarBg: string;
   cardBg: string;
@@ -28,6 +28,8 @@ export type ThemeConfig = {
   muted: string;
   heading: string;
   link: string;
+  textColor: string;
+  scrollbarColor: string;
   accent: string;
   buttonBg: string;
   buttonText: string;
@@ -160,14 +162,52 @@ export type CommentResult = { items: CommentItem[]; total: number };
 
 export type ListResult<T> = { items: T[]; nextCursor: string | null; total: number };
 
-export type ApiError = Error & { status?: number };
+export type ApiError = Error & { status?: number; network?: boolean; transient?: boolean };
 
-export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+const NETWORK_MESSAGE = "Can't reach the server. Check your connection and try again.";
+
+function offlineError(): ApiError {
+  const error: ApiError = new Error(NETWORK_MESSAGE);
+  error.network = true;
+  error.transient = true;
+  return error;
+}
+
+function timeoutError(): ApiError {
+  const error: ApiError = new Error("The server took too long to respond. Try again.");
+  error.network = true;
+  error.transient = true;
+  return error;
+}
+
+async function requestOnce<T>(path: string, init: RequestInit | undefined, timeoutMs: number): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
+
+  const controller = new AbortController();
+  const external = init?.signal;
+  const onAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener("abort", onAbort);
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, headers, credentials: "same-origin", signal: controller.signal });
+  } catch (caught) {
+    if (external?.aborted) throw caught;
+    if (controller.signal.aborted) throw timeoutError();
+    if (caught instanceof TypeError) throw offlineError();
+    throw caught;
+  } finally {
+    clearTimeout(timer);
+    external?.removeEventListener("abort", onAbort);
+  }
+
   let payload: unknown = null;
   const text = await response.text();
   if (text) {
@@ -181,12 +221,41 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
     const message =
       payload && typeof payload === "object" && "error" in payload
         ? String((payload as { error: unknown }).error)
-        : `Request failed (${response.status})`;
+        : response.status >= 500
+          ? "The server had a problem. Please try again."
+          : `Request failed (${response.status})`;
     const error: ApiError = new Error(message);
     error.status = response.status;
+    error.transient = response.status === 502 || response.status === 503 || response.status === 504;
     throw error;
   }
   return payload as T;
+}
+
+/**
+ * API helper with safe retries for reads. Network blips and gateway timeouts
+ * are retried for GET/HEAD only, so a mutation is never sent twice. Failures
+ * surface as short human messages instead of the raw "Failed to fetch".
+ */
+export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  const safeToRetry = method === "GET" || method === "HEAD";
+  const attempts = safeToRetry ? 3 : 1;
+  const timeoutMs = safeToRetry ? 25_000 : 45_000;
+  let lastError: unknown = offlineError();
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await requestOnce<T>(path, init, timeoutMs);
+    } catch (caught) {
+      lastError = caught;
+      const error = caught as ApiError;
+      const transient = Boolean(error?.network || error?.transient);
+      if (!safeToRetry || !transient || attempt === attempts - 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+  }
+  throw lastError;
 }
 
 export function fmtDate(value?: string | null): string {
@@ -230,15 +299,31 @@ export function watchUrl(item: { id: string }): string {
 }
 
 export type UploadKind = "video" | "image" | "audio" | "document";
+export type UploadProgress = (percent: number) => void;
+
+const LOCAL_CHUNK_BYTES = 8 * 1024 * 1024;
+
+function newUploadId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`.replace(/[^a-f0-9]/gi, "").slice(0, 32);
+}
+
+async function readError(response: Response, fallback: string): Promise<string> {
+  const data = (await response.json().catch(() => null)) as { error?: string } | null;
+  return data?.error || fallback;
+}
 
 /**
  * Upload via Vercel Blob client uploads (large, resumable, direct) when object
- * storage is configured, otherwise stream the file to local disk in development.
+ * storage is configured, otherwise stream to local disk. Local files larger
+ * than one chunk are sent in 8 MB pieces so Node's request timeout can never
+ * cut a long upload off with "Failed to fetch".
  */
 export async function uploadFile(
   file: File,
   kind: UploadKind,
-  storage: "blob" | "local"
+  storage: "blob" | "local",
+  onProgress?: UploadProgress
 ): Promise<{ url: string; key: string }> {
   if (storage === "blob") {
     const { upload } = await import("@vercel/blob/client");
@@ -250,22 +335,81 @@ export async function uploadFile(
       // Chunked, resumable upload: movies of tens of gigabytes go straight to
       // Blob storage instead of through a serverless function body limit.
       multipart: true,
+      onUploadProgress: onProgress
+        ? (event) => onProgress(Math.min(100, Math.round(event.percentage)))
+        : undefined,
     });
     return { url: blob.url, key: blob.pathname };
   }
-  const params = new URLSearchParams({ kind });
-  const response = await fetch(`/api/upload?${params.toString()}`, {
-    method: "POST",
-    body: file,
-    headers: {
-      "x-file-name": encodeURIComponent(file.name),
-      "x-file-type": file.type || "application/octet-stream",
-    },
-    credentials: "same-origin",
-  });
-  const data = (await response.json().catch(() => null)) as { url?: string; key?: string; error?: string } | null;
-  if (!response.ok || !data?.url || !data?.key) {
-    throw new Error(data?.error || `Upload failed (${response.status}).`);
+
+  if (file.size <= LOCAL_CHUNK_BYTES) {
+    const params = new URLSearchParams({ kind });
+    let response: Response;
+    try {
+      response = await fetch(`/api/upload?${params.toString()}`, {
+        method: "POST",
+        body: file,
+        headers: {
+          "x-file-name": encodeURIComponent(file.name),
+          "x-file-type": file.type || "application/octet-stream",
+        },
+        credentials: "same-origin",
+      });
+    } catch {
+      throw new Error("The upload was interrupted. Check your connection and try again.");
+    }
+    const data = (await response.json().catch(() => null)) as { url?: string; key?: string; error?: string } | null;
+    if (!response.ok || !data?.url || !data?.key) {
+      throw new Error(data?.error || `Upload failed (${response.status}).`);
+    }
+    onProgress?.(100);
+    return { url: data.url, key: data.key };
+  }
+
+  const uploadId = newUploadId();
+  const totalChunks = Math.ceil(file.size / LOCAL_CHUNK_BYTES);
+  for (let index = 0; index < totalChunks; index += 1) {
+    const chunk = file.slice(index * LOCAL_CHUNK_BYTES, Math.min(file.size, (index + 1) * LOCAL_CHUNK_BYTES));
+    const params = new URLSearchParams({
+      kind,
+      uploadId,
+      index: String(index),
+      chunks: String(totalChunks),
+    });
+    let response: Response;
+    try {
+      response = await fetch(`/api/upload/chunk?${params.toString()}`, {
+        method: "POST",
+        body: chunk,
+        headers: {
+          "x-file-name": encodeURIComponent(file.name),
+          "x-file-type": file.type || "application/octet-stream",
+        },
+        credentials: "same-origin",
+      });
+    } catch {
+      throw new Error(`Upload stopped at ${Math.round((index / totalChunks) * 100)}%. Check your connection and retry.`);
+    }
+    if (!response.ok) {
+      throw new Error(await readError(response, `Upload failed at part ${index + 1} of ${totalChunks}.`));
+    }
+    onProgress?.(Math.round(((index + 1) / totalChunks) * 100));
+  }
+
+  let complete: Response;
+  try {
+    complete = await fetch("/api/upload/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uploadId, totalChunks, kind, name: file.name, type: file.type || "application/octet-stream" }),
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new Error("All parts arrived, but the file could not be finished. Try again.");
+  }
+  const data = (await complete.json().catch(() => null)) as { url?: string; key?: string; error?: string } | null;
+  if (!complete.ok || !data?.url || !data?.key) {
+    throw new Error(data?.error || "The upload could not be finished. Try again.");
   }
   return { url: data.url, key: data.key };
 }

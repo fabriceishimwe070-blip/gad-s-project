@@ -142,7 +142,7 @@ function useApiData<T>(url: string | null) {
 
 let activePreview: HTMLVideoElement | null = null;
 
-function PreviewThumb({ production, vertical }: { production: Item; vertical?: boolean }) {
+function PreviewThumb({ production, vertical, autoplay = false }: { production: Item; vertical?: boolean; autoplay?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   const isVideo = ["VIDEO", "DOCUMENTARY", "HIGHLIGHT"].includes(production.type);
   const poster = production.thumbnailUrl || undefined;
@@ -150,7 +150,7 @@ function PreviewThumb({ production, vertical }: { production: Item; vertical?: b
 
   useEffect(() => {
     const video = ref.current;
-    if (!video || !isVideo || !src) return;
+    if (!autoplay || !video || !isVideo || !src) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     let visible = false;
     const play = () => {
@@ -181,7 +181,7 @@ function PreviewThumb({ production, vertical }: { production: Item; vertical?: b
       video.pause();
       if (activePreview === video) activePreview = null;
     };
-  }, [isVideo, src]);
+  }, [isVideo, src, autoplay]);
 
   if (production.type === "IMAGE") {
     const image = production.thumbnailUrl || production.mediaUrl;
@@ -206,7 +206,7 @@ function PreviewThumb({ production, vertical }: { production: Item; vertical?: b
   return (
     <div className={cx("card-thumb", vertical && "vertical")}>
       {isVideo && src ? (
-        <video ref={ref} src={src} poster={poster} muted loop playsInline preload="none" aria-hidden="true" />
+        <video ref={ref} src={src} poster={poster} muted loop playsInline autoPlay={autoplay} preload={autoplay ? "auto" : "none"} aria-hidden="true" />
       ) : poster ? (
         <img src={poster} alt={production.title} loading="lazy" />
       ) : (
@@ -218,10 +218,10 @@ function PreviewThumb({ production, vertical }: { production: Item; vertical?: b
   );
 }
 
-export function ProductionCard({ production }: { production: Item }) {
+export function ProductionCard({ production, autoplay = false, vertical = false }: { production: Item; autoplay?: boolean; vertical?: boolean }) {
   return (
     <Link href={`/watch/${production.id}`} className="video-card" aria-label={production.title}>
-      <PreviewThumb production={production} />
+      <PreviewThumb production={production} autoplay={autoplay} vertical={vertical} />
       <div className="card-body">
         <span className="owner-avatar">{production.type === "IMAGE" ? <Icon name="image" size={15} /> : <span>G</span>}</span>
         <div className="card-text">
@@ -285,10 +285,12 @@ export function InfiniteGrid({ base, empty = "No published productions yet." }: 
   const busy = useRef(false);
   const finished = useRef(false);
   const mounted = useRef(true);
+  const generation = useRef(0);
   const sentinel = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async () => {
     if (busy.current || finished.current) return;
+    const request = generation.current;
     busy.current = true;
     setLoading(true);
     setError("");
@@ -296,7 +298,9 @@ export function InfiniteGrid({ base, empty = "No published productions yet." }: 
       const params = new URLSearchParams(base);
       if (cursor.current) params.set("cursor", cursor.current);
       const data = await api<{ items: Item[]; nextCursor: string | null }>(`/api/content?${params.toString()}`);
-      if (!mounted.current) return;
+      // Ignore results from an earlier tab/list so a late response cannot
+      // replace the current list after the filters change.
+      if (!mounted.current || request !== generation.current) return;
       setItems((previous) => {
         const seen = new Set(previous.map((item) => item.id));
         return [...previous, ...data.items.filter((item) => !seen.has(item.id))];
@@ -307,15 +311,19 @@ export function InfiniteGrid({ base, empty = "No published productions yet." }: 
         setDone(true);
       }
     } catch (caught) {
+      if (!mounted.current || request !== generation.current) return;
       setError(caught instanceof Error ? caught.message : "Could not load productions.");
     } finally {
-      busy.current = false;
-      setLoading(false);
+      if (request === generation.current) {
+        busy.current = false;
+        setLoading(false);
+      }
     }
   }, [base]);
 
   useEffect(() => {
     mounted.current = true;
+    generation.current += 1;
     cursor.current = null;
     finished.current = false;
     busy.current = false;
@@ -366,73 +374,69 @@ type HomeData = {
 };
 
 export function HomePage() {
-  const { user } = useApp();
-  const { data, loading, error, reload } = useApiData<HomeData>("/api/home");
+  const home = useApiData<HomeData>("/api/home");
+  const videos = useApiData<{ items: Item[] }>("/api/content?type=VIDEO&limit=18&sort=newest");
+  const shorts = useApiData<{ items: Item[] }>("/api/content?shorts=1&limit=10");
+  const shortsItems = shorts.data?.items || [];
+
+  const longVideos = useMemo(
+    () => (videos.data?.items || []).filter((item) => item.docLength !== "SHORT"),
+    [videos.data]
+  );
+  const featuredId = home.data?.featured?.id;
+  // Only the featured long video is embedded on the home page. Everything else
+  // opens from the buttons below, so a visitor never lands on a wall of players.
+  const featured = useMemo(
+    () => longVideos.find((item) => item.id === featuredId && item.mediaUrl)
+      || longVideos.find((item) => item.mediaUrl)
+      || longVideos.find((item) => item.id === featuredId)
+      || longVideos[0],
+    [longVideos, featuredId]
+  );
+  const loading = home.loading || videos.loading;
+  const error = home.error || videos.error;
 
   return (
     <div className="page home-page">
-      <section className="home-hero">
-        <div className="hero-copy">
-          <span className="eyebrow"><span className="live-dot" /> GAD&apos;S PROJECT</span>
-          <h1>Stories worth keeping.<br /><span className="accent-text">Told with intention.</span></h1>
-          <p>
-            Films, documentaries, highlights, photography and sound by <strong>Ishimwe Fabrice</strong>.
-            Explore the work, listen to the soundtrack, and step into the professional portfolio.
-          </p>
-          <div className="hero-actions">
-            <Link href="/videos" className="btn btn-neon"><Icon name="play" size={16} /> Watch productions</Link>
-            <Link href="/portfolio" className="btn"><Icon name="portfolio" size={16} /> View portfolio</Link>
-          </div>
-          <div className="hero-tags">
-            <span>Documentaries</span><span>Photography</span><span>Audio</span><span>Live</span>
-          </div>
+      <div className="home-chips">
+        <Link href="/" className="chip active">All</Link>
+        <Link href="/live" className="chip"><span className="live-dot on" /> Live now</Link>
+        <Link href="/videos" className="chip">Long videos</Link>
+        <Link href="/shorts" className="chip">Shorts</Link>
+        <Link href="/images?collection=Fashion" className="chip">Fashion</Link>
+        <Link href="/images?collection=Commercial" className="chip">Commercial</Link>
+        <Link href="/images?collection=Sports" className="chip">Sports</Link>
+      </div>
+
+      {loading && <Loading label="Loading cinema…" />}
+      {error && <ErrorState message={error} retry={() => { void home.reload(); void videos.reload(); }} />}
+
+      {!loading && !error && !featured && (
+        <EmptyState title="No long videos published yet" />
+      )}
+
+      {featured && (
+        <div className="cinema-feature">
+          <ProductionCard production={featured} autoplay />
         </div>
-        <Link href={data?.featured ? `/watch/${data.featured.id}` : "/videos"} className="hero-feature">
-          {data?.featured?.thumbnailUrl ? (
-            <img src={data.featured.thumbnailUrl} alt={data.featured.title} />
-          ) : (
-            <div className="hero-feature-fallback">
-              <span className="hero-letter">G</span>
-              <span>Featured work</span>
+      )}
+
+      {shortsItems.length > 0 && (
+        <section className="home-shelf">
+          <div className="section-head">
+            <div>
+              <h2><Icon name="highlights" size={18} /> Shorts</h2>
             </div>
-          )}
-          <div className="hero-feature-overlay">
-            <span className="badge">Featured</span>
-            <strong>{data?.featured?.title || "Explore GAD'S PROJECT"}</strong>
-            <small>{data?.featured?.category || "Creative media & portfolio"}</small>
+            <Link href="/shorts" className="btn">Open shorts</Link>
           </div>
-        </Link>
-      </section>
-
-      {user && (
-        <div className="notice subtle">
-          <Icon name="star" />
-          <div>
-            <strong>{data?.personalized ? "Personalized for you" : "Personalized recommendations"}</strong>
-            <p>Recommendations use your interests, likes and activity. You control them in Personalization.</p>
+          <div className="shelf-track shorts-shelf">
+            {shortsItems.map((item) => (
+              <ProductionCard key={item.id} production={item} vertical />
+            ))}
           </div>
-          <Link href="/personalize" className="btn">Manage</Link>
-        </div>
+        </section>
       )}
 
-      {loading && <Loading label="Building your feed…" />}
-      {error && <ErrorState message={error} retry={reload} />}
-
-      {data?.sections.map((section) => <Shelf key={section.key} section={section as RecSection} />)}
-
-      {data && data.sections.length === 0 && (
-        <EmptyState title="Nothing published yet" body="The owner has not published any productions. Check back soon." />
-      )}
-
-      <section className="section-block">
-        <div className="section-head">
-          <div>
-            <h2>All productions</h2>
-            <p className="muted">Continuous feed of everything published. Scroll to load more.</p>
-          </div>
-        </div>
-        <InfiniteGrid base="limit=12" empty="No published productions yet." />
-      </section>
     </div>
   );
 }
@@ -464,7 +468,6 @@ export function SectionListPage({
         <div>
           <span className="eyebrow">{typeLabel(type)}</span>
           <h1>{title}</h1>
-          <p className="muted">{subtitle}</p>
         </div>
         <div className="head-tools">
           {documentary && (
@@ -485,6 +488,96 @@ export function SectionListPage({
         </div>
       </header>
       <InfiniteGrid base={base} empty={`No ${title.toLowerCase()} have been published yet.`} />
+    </div>
+  );
+}
+
+export function VideosPage() {
+  const [length, setLength] = useState<"LONG" | "SHORT">("LONG");
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <span className="eyebrow">Videos</span>
+          <h1>{length === "LONG" ? "Long videos" : "Shorts"}</h1>
+        </div>
+        <div className="head-tools">
+          <div className="segmented">
+            <button type="button" className={cx(length === "LONG" && "active")} onClick={() => setLength("LONG")}>Long videos</button>
+            <button type="button" className={cx(length === "SHORT" && "active")} onClick={() => setLength("SHORT")}>Shorts</button>
+          </div>
+          {length === "SHORT" && <Link href="/shorts" className="btn"><Icon name="play" size={16} /> Open shorts</Link>}
+        </div>
+      </header>
+      <InfiniteGrid
+        base={length === "LONG" ? "type=VIDEO&limit=12&docLength=LONG" : "shorts=1&limit=12"}
+        empty={length === "LONG" ? "No long videos published yet" : "No short videos published yet"}
+      />
+    </div>
+  );
+}
+
+export function ShortsPage() {
+  const { data, loading, error, reload } = useApiData<{ items: Item[] }>("/api/content?shorts=1&limit=24");
+  const [index, setIndex] = useState(0);
+  const items = data?.items || [];
+  const current = items[Math.min(index, Math.max(0, items.length - 1))];
+
+  useEffect(() => {
+    if (index > 0 && index >= items.length) setIndex(Math.max(0, items.length - 1));
+  }, [index, items.length]);
+
+  return (
+    <div className="page shorts-page">
+      <header className="page-head">
+        <div>
+          <span className="eyebrow">Vertical</span>
+          <h1>Shorts</h1>
+        </div>
+        <div className="head-tools">
+          <Link href="/videos" className="btn">Long videos</Link>
+        </div>
+      </header>
+
+      {loading && <Loading label="Loading shorts…" />}
+      {error && <ErrorState message={error} retry={reload} />}
+      {!loading && !error && items.length === 0 && <EmptyState title="No shorts published yet" />}
+
+      {current && (
+        <div className="shorts-layout">
+          <div className="shorts-stage">
+            <div className="shorts-frame">
+              {current.mediaUrl ? (
+                <video key={current.id} src={current.mediaUrl} poster={current.thumbnailUrl || undefined} controls autoPlay muted loop playsInline />
+              ) : (
+                <div className="thumb-fallback"><Icon name="play" size={34} /></div>
+              )}
+              <div className="shorts-overlay">
+                <strong>{current.title}</strong>
+                <p>{fmtCount(current.viewCount)} views · {fmtDate(current.publishedAt)}</p>
+                <div className="shorts-actions">
+                  <LikeButton production={current} />
+                  <ShareButton production={current} />
+                  <Link href={`/watch/${current.id}`} className="btn small"><Icon name="play" size={14} /> Watch</Link>
+                </div>
+              </div>
+            </div>
+            <div className="shorts-nav">
+              <button type="button" className="btn" disabled={index === 0} onClick={() => setIndex((value) => Math.max(0, value - 1))}>Previous</button>
+              <span className="muted small">{index + 1} / {items.length}</span>
+              <button type="button" className="btn" disabled={index >= items.length - 1} onClick={() => setIndex((value) => Math.min(items.length - 1, value + 1))}>Next</button>
+            </div>
+          </div>
+          <aside className="shorts-rail">
+            {items.map((item, itemIndex) => (
+              <button key={item.id} type="button" className={cx("shorts-thumb", itemIndex === index && "active")} onClick={() => setIndex(itemIndex)}>
+                {item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" loading="lazy" /> : <span className="thumb-fallback"><Icon name="play" size={16} /></span>}
+                <span>{item.title}</span>
+              </button>
+            ))}
+          </aside>
+        </div>
+      )}
     </div>
   );
 }
@@ -519,7 +612,6 @@ export function SearchPage() {
         <div>
           <span className="eyebrow">Search & discovery</span>
           <h1>{q ? `Results for “${q}”` : "Search GAD'S PROJECT"}</h1>
-          <p className="muted">Search published titles, descriptions, categories, documentaries, highlights and audio.</p>
         </div>
       </header>
 
@@ -558,7 +650,7 @@ export function SearchPage() {
       {canSearch ? (
         <InfiniteGrid base={base} empty="No published production matches those filters." />
       ) : (
-        <EmptyState title="Start with a word or a filter" body="Only published and publicly accessible productions appear in search results." />
+        <EmptyState title="Start with a word or a filter" />
       )}
     </div>
   );
@@ -673,7 +765,7 @@ export function DownloadDialog({ production, onClose }: { production: Item; onCl
         <div className="stack">
           <div className="success-box"><Icon name="check" /> Request received.</div>
           <p className="muted">
-            Status: <strong>{status}</strong>. The owner reviews every request. If approved, a secure download link (valid for 24 hours) appears in your Library.
+            Status: <strong>{status}</strong>.
           </p>
           <Link href="/library" className="btn">Open Library</Link>
         </div>
@@ -684,7 +776,6 @@ export function DownloadDialog({ production, onClose }: { production: Item; onCl
         </div>
       ) : (
         <div className="stack">
-          <p className="muted">Your account email is used for this request. Download permission is separate from viewing permission.</p>
           <label className="field">
             <span>Account email</span>
             <input value={user.email} readOnly />
@@ -921,7 +1012,7 @@ function VideoPlayer({ production }: { production: Detail }) {
       )}
 
       {src.endsWith(".m3u8") && (
-        <p className="notice-text small">Adaptive HLS stream detected. Playback support depends on the browser; use the streaming provider for full adaptive delivery.</p>
+        <p className="notice-text small">HLS stream</p>
       )}
       {!production.chapters.length && !parts.length && (
         <button type="button" className="link-btn" onClick={() => toast("This production has no chapters or extra parts.", "info")}>
@@ -1243,59 +1334,79 @@ export function HighlightsPage() {
 /* Gallery                                                                    */
 /* -------------------------------------------------------------------------- */
 
+const PHOTO_COLLECTIONS = ["Fashion", "Commercial", "Sports"] as const;
+
 export function GalleryPage() {
-  const { data, loading, error, reload } = useApiData<{ items: Item[] }>("/api/content?type=IMAGE&limit=60");
+  const searchParams = useSearchParams();
+  const requested = searchParams.get("collection") || "";
+  const { data, loading, error, reload } = useApiData<{ items: Item[] }>("/api/content?type=IMAGE&limit=120");
   const { user } = useApp();
-  const [collection, setCollection] = useState("ALL");
+  const [collection, setCollection] = useState<string>(PHOTO_COLLECTIONS.includes(requested as typeof PHOTO_COLLECTIONS[number]) ? requested : "ALL");
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [downloadOpen, setDownloadOpen] = useState(false);
 
-  const items = useMemo(() => {
-    if (!data?.items) return [];
-    return collection === "ALL" ? data.items : data.items.filter((item) => (item as Item & { collection?: string | null }).collection === collection);
-  }, [data, collection]);
-  const collections = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of data?.items || []) {
-      const value = (item as Item & { collection?: string | null }).collection;
-      if (value) set.add(value);
-    }
-    return [...set];
-  }, [data]);
+  useEffect(() => {
+    const value = searchParams.get("collection") || "";
+    if (PHOTO_COLLECTIONS.includes(value as typeof PHOTO_COLLECTIONS[number])) setCollection(value);
+  }, [searchParams]);
+
+  const collectionOf = (item: Item) => {
+    const value = (item as Item & { collection?: string | null }).collection;
+    // Older photographs without a collection belong to Fashion so the public
+    // gallery always has exactly three groups.
+    return PHOTO_COLLECTIONS.includes(value as typeof PHOTO_COLLECTIONS[number]) ? String(value) : "Fashion";
+  };
+  const all = data?.items || [];
+  const groups = useMemo(
+    () => PHOTO_COLLECTIONS.map((name) => ({ name, items: all.filter((item) => collectionOf(item) === name) })),
+    [all]
+  );
+  const items = collection === "ALL" ? all : all.filter((item) => collectionOf(item) === collection);
   const open = openIndex !== null ? items[openIndex] : null;
+  const openAt = (item: Item) => setOpenIndex(items.findIndex((entry) => entry.id === item.id));
+
+  const renderGrid = (list: Item[]) => (
+    <div className="gallery-grid">
+      {list.map((item) => (
+        <button key={item.id} type="button" className="gallery-item" onClick={() => openAt(item)}>
+          {item.thumbnailUrl || item.mediaUrl ? <img src={item.thumbnailUrl || item.mediaUrl || ""} alt={item.title} loading="lazy" /> : <div className="thumb-fallback"><Icon name="image" size={30} /></div>}
+          <span className="gallery-overlay">
+            <strong>{item.title}</strong>
+            <small><Icon name="heart" size={13} /> {fmtCount(item.likeCount)} · <Icon name="comment" size={13} /> {fmtCount(item.commentCount)}</small>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="page">
       <header className="page-head">
         <div>
           <span className="eyebrow">Photography</span>
-          <h1>Images</h1>
-          <p className="muted">A photography gallery. Select an image to view it larger, read its description, like, comment or request a download.</p>
+          <h1>Photography</h1>
         </div>
         {user?.role === "OWNER" && <Link href="/studio/upload" className="btn btn-neon"><Icon name="upload" size={16} /> Upload images</Link>}
       </header>
-      {collections.length > 0 && (
-        <div className="filter-row">
-          <button type="button" className={cx("chip", collection === "ALL" && "active")} onClick={() => setCollection("ALL")}>All</button>
-          {collections.map((value) => (
-            <button key={value} type="button" className={cx("chip", collection === value && "active")} onClick={() => setCollection(value)}>{value}</button>
-          ))}
-        </div>
-      )}
-      {loading && <Loading label="Loading photographs…" />}
-      {error && <ErrorState message={error} retry={reload} />}
-      {!loading && !error && items.length === 0 && <EmptyState title="No photographs published yet" body="The owner has not added images to the public gallery." />}
-      <div className="gallery-grid">
-        {items.map((item, index) => (
-          <button key={item.id} type="button" className="gallery-item" onClick={() => setOpenIndex(index)}>
-            {item.thumbnailUrl || item.mediaUrl ? <img src={item.thumbnailUrl || item.mediaUrl || ""} alt={item.title} loading="lazy" /> : <div className="thumb-fallback"><Icon name="image" size={30} /></div>}
-            <span className="gallery-overlay">
-              <strong>{item.title}</strong>
-              <small><Icon name="heart" size={13} /> {fmtCount(item.likeCount)} · <Icon name="comment" size={13} /> {fmtCount(item.commentCount)}</small>
-            </span>
-          </button>
+      <div className="filter-row">
+        <button type="button" className={cx("chip", collection === "ALL" && "active")} onClick={() => setCollection("ALL")}>All</button>
+        {PHOTO_COLLECTIONS.map((value) => (
+          <button key={value} type="button" className={cx("chip", collection === value && "active")} onClick={() => setCollection(value)}>{value}</button>
         ))}
       </div>
+      {loading && <Loading label="Loading photographs…" />}
+      {error && <ErrorState message={error} retry={reload} />}
+      {!loading && !error && items.length === 0 && <EmptyState title="No photographs published yet" />}
+      {!loading && !error && collection === "ALL" && groups.map((group) => (
+        <section className="photo-group" key={group.name}>
+          <div className="section-head">
+            <h2>{group.name}</h2>
+            <span className="muted small">{group.items.length}</span>
+          </div>
+          {group.items.length > 0 ? renderGrid(group.items) : <p className="muted small">No photographs in this collection yet.</p>}
+        </section>
+      ))}
+      {!loading && !error && collection !== "ALL" && renderGrid(items)}
 
       {open && openIndex !== null && (
         <Modal
@@ -1351,7 +1462,6 @@ export function AudioPage() {
         <div>
           <span className="eyebrow">Audio</span>
           <h1>Audio productions</h1>
-          <p className="muted">Music and sound published by the owner. Listening does not grant download permission.</p>
         </div>
       </header>
       {loading && <Loading label="Loading audio…" />}
@@ -1462,7 +1572,6 @@ export function LivePage() {
         <div>
           <span className="eyebrow"><span className={cx("live-dot", active && "on")} /> Live</span>
           <h1>{active ? active.title : "Live broadcasts"}</h1>
-          <p className="muted">{active ? "You are watching the active GAD'S PROJECT broadcast." : "The live channel is currently offline."}</p>
         </div>
         {user?.role === "OWNER" && <Link href="/studio/live" className="btn btn-neon"><Icon name="live" size={16} /> Open Live Studio</Link>}
       </header>
@@ -1474,8 +1583,6 @@ export function LivePage() {
         <div className="offline-card">
           <span className="offline-orb"><Icon name="live" size={26} /></span>
           <h2>Offline right now</h2>
-          <p className="muted">There is no active broadcast. The owner can start a broadcast from the Live Studio.</p>
-          {config.streamingConfigured ? null : <p className="notice-text small">Livestream playback requires a streaming provider (Mux, Cloudflare Stream or similar). The owner configures it in the Live Studio.</p>}
         </div>
       )}
 
@@ -1490,7 +1597,7 @@ export function LivePage() {
               ) : (
                 <div className="player-placeholder">
                   <Icon name="live" size={36} />
-                  <p>This broadcast is marked live, but no playback URL is configured. Add a provider playback URL in the Live Studio.</p>
+                  <p>Playback unavailable.</p>
                 </div>
               )}
             </div>
@@ -1706,17 +1813,8 @@ export function PersonalizePage() {
         <div>
           <span className="eyebrow">Personal AI</span>
           <h1>Your recommendation profile</h1>
-          <p className="muted">Your profile is independent. Your email and viewing history are never shown publicly or sold.</p>
         </div>
       </header>
-
-      <div className="privacy-card">
-        <Icon name="star" />
-        <div>
-          <strong>What is collected</strong>
-          <p className="muted small">Your account email identifies your profile. We store the categories you view, like, search and choose, so recommendations improve. Explicit likes and chosen interests weigh more than a single view. You can clear or disable everything here.</p>
-        </div>
-      </div>
 
       {loading && <Loading label="Loading your interests…" />}
       {error && <ErrorState message={error} retry={reload} />}
@@ -1761,7 +1859,6 @@ function MusicNote() {
       <Icon name="music" />
       <div>
         <strong>Portfolio soundtrack</strong>
-        <p>Listen to selected audio while exploring the portfolio. Listening does not grant download permission.</p>
       </div>
       <button type="button" className="btn" onClick={music.openLibrary}>Choose music</button>
     </div>

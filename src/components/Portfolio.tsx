@@ -163,7 +163,6 @@ export function PortfolioPage() {
         <div className="portfolio-coming">
           <span className="hero-letter">G</span>
           <h1>Portfolio in preparation</h1>
-          <p className="muted">The professional portfolio has not been published yet. Explore the published productions in the meantime.</p>
           <Link href="/" className="btn btn-neon">Back to home</Link>
         </div>
       </div>
@@ -201,7 +200,6 @@ export function PortfolioPage() {
             <span className="eyebrow">Professional portfolio</span>
             <h1>Ishimwe Fabrice</h1>
             <p className="hero-title">Filmmaker · Photographer · Creative Technologist</p>
-            <p className="muted">{owner ? "Add your introduction in the portfolio editor." : "Portfolio introduction."}</p>
             {owner && <Link href="/studio/portfolio" className="btn btn-neon">Build the hero section</Link>}
           </div>
         </section>
@@ -540,7 +538,7 @@ function PortfolioGallery({ images }: { images: Content[] }) {
       <div className="portfolio-gallery">
         {images.map((item, index) => (
           <button key={index} type="button" className={cx("portfolio-gallery-item", `mask-${text(item.shape, "rounded")}`)} onClick={() => setOpen(index)}>
-            <img src={text(item.url)} alt={text(item.caption)} loading="lazy" />
+            <img src={text(item.url)} alt={text(item.caption)} />
             {text(item.caption) && <span className="gallery-caption">{text(item.caption)}</span>}
           </button>
         ))}
@@ -588,7 +586,6 @@ function ContactSection({ content }: { content: Content }) {
     <div className="portfolio-contact">
       <div>
         <h3>Let&apos;s create something worth keeping.</h3>
-        <p className="muted">Choose a contact method or send a message directly through the website.</p>
         <div className="contact-methods">
           {text(content.email) && <a href={`mailto:${text(content.email)}`}><Icon name="user" size={16} /> {text(content.email)}</a>}
           {text(content.phone) && <a href={`tel:${text(content.phone)}`}><Icon name="audio" size={16} /> {text(content.phone)}</a>}
@@ -812,6 +809,11 @@ export function PortfolioEditor() {
   const publish = async () => {
     setBusy(true);
     try {
+      // Save the section currently open so a direct "Publish portfolio" never
+      // misses the latest changes.
+      if (selected) {
+        await api("/api/portfolio", { method: "PATCH", body: JSON.stringify({ id: selected.id, title: selected.title, content }) });
+      }
       await api("/api/portfolio/publish", { method: "POST" });
       toast("Portfolio published. Visitors can now see it.", "success");
       await load();
@@ -904,7 +906,6 @@ export function PortfolioEditor() {
                 <div className="editor-form">
                   <SectionEditor kind={selected.kind} content={content} onChange={updateContent} assets={assets} />
                 </div>
-                <p className="muted small">Saving updates the draft only. Press “Publish portfolio” above to make all visible sections public.</p>
               </>
             )}
           </div>
@@ -992,7 +993,6 @@ function SectionEditor({
             <label className="range-field"><span>Zoom {Number(content.photoZoom || 1).toFixed(2)}×</span><input type="range" min={1} max={2.5} step={0.01} value={numberValue(content.photoZoom, 1)} onChange={(event) => set({ photoZoom: Number(event.target.value) })} /></label>
             <label className="range-field"><span>Horizontal position {numberValue(content.photoX, 50)}%</span><input type="range" min={0} max={100} value={numberValue(content.photoX, 50)} onChange={(event) => set({ photoX: Number(event.target.value) })} /></label>
             <label className="range-field"><span>Vertical position {numberValue(content.photoY, 50)}%</span><input type="range" min={0} max={100} value={numberValue(content.photoY, 50)} onChange={(event) => set({ photoY: Number(event.target.value) })} /></label>
-            <p className="muted small">The original file is preserved; only the crop configuration is saved.</p>
           </div>
         </div>
         <div className="button-row">
@@ -1113,7 +1113,6 @@ function SectionEditor({
     return (
       <>
         <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
-        <p className="muted small">Select published productions to connect to this portfolio section.</p>
         <div className="asset-picker">
           {pool.length === 0 && <p className="muted small">No published productions available yet.</p>}
           {pool.map((item) => {

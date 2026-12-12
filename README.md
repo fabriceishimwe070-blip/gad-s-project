@@ -84,7 +84,7 @@ NEXT_PUBLIC_SITE_URL="http://localhost:3000"
 BLOB_READ_WRITE_TOKEN=""
 STREAMING_SERVICE_KEY=""
 STREAMING_PLAYBACK_URL=""
-MAX_UPLOAD_MB="10240"
+MAX_UPLOAD_MB="51200"
 ```
 
 Generate `AUTH_SECRET` with:
@@ -150,7 +150,7 @@ Open <http://localhost:3000>.
 - Admin: `/admin`, settings: `/settings`.
 - Public routes: `/`, `/highlights`, `/videos`, `/documentaries`, `/images`, `/audio`, `/live`, `/portfolio`, `/watch/<id>`, `/library`, `/personalize`, `/search`.
 
-Local media uploads without a Blob token go to `public/uploads/` (git-ignored, local machine only, max `MAX_UPLOAD_MB`). Files are streamed to disk, so large videos are not buffered in memory. With a Blob token, uploads go directly to Vercel Blob in resumable chunks (up to 100 GB per file).
+Local media uploads without a Blob token go to `public/uploads/` (git-ignored, local machine only, max `MAX_UPLOAD_MB`). Files are sent in 8 MB pieces and assembled on disk, so long films never hit a single-request timeout and are not buffered in memory. With a Blob token, uploads go directly to Vercel Blob in resumable chunks (up to 100 GB per file).
 
 ### G. Configure production services
 
@@ -202,7 +202,7 @@ Local media uploads without a Blob token go to `public/uploads/` (git-ignored, l
    | `BLOB_READ_WRITE_TOKEN` | Vercel Blob token |
    | `STREAMING_SERVICE_KEY` | optional |
    | `STREAMING_PLAYBACK_URL` | optional |
-   | `MAX_UPLOAD_MB` | `10240` (local disk only; Blob uploads are not limited by this) |
+   | `MAX_UPLOAD_MB` | `51200` (local disk only; Blob uploads are not limited by this) |
 
 7. Deploy. Add the production domain to Neon if you restrict connections (Neon allows TLS by default).
 8. Run the schema push **once** from your machine against production Neon (Vercel build does not push schema):

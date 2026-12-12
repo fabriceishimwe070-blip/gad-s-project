@@ -28,7 +28,7 @@ if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
  * ------------------------------------------------------------------------- */
 
 export type ThemeConfig = {
-  mode: "dark" | "light";
+  mode: "dark" | "light" | "auto";
   bg: string;
   sidebarBg: string;
   cardBg: string;
@@ -38,6 +38,8 @@ export type ThemeConfig = {
   muted: string;
   heading: string;
   link: string;
+  textColor: string;
+  scrollbarColor: string;
   accent: string;
   buttonBg: string;
   buttonText: string;
@@ -61,7 +63,7 @@ export type ThemeConfig = {
 };
 
 export const DEFAULT_THEME: ThemeConfig = {
-  mode: "dark",
+  mode: "auto",
   bg: "#000000",
   sidebarBg: "#080808",
   cardBg: "#111111",
@@ -71,6 +73,8 @@ export const DEFAULT_THEME: ThemeConfig = {
   muted: "#a1a1aa",
   heading: "#ffffff",
   link: "#f4f4f5",
+  textColor: "",
+  scrollbarColor: "",
   accent: "#22d3ee",
   buttonBg: "#111111",
   buttonText: "#ffffff",
@@ -99,6 +103,11 @@ const FONT_RE = /^[a-zA-Z0-9\s,'"\-]+$/;
 function color(value: unknown, fallback: string): string {
   return typeof value === "string" && COLOR_RE.test(value.trim()) ? value.trim() : fallback;
 }
+function optionalColor(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  return trimmed === "" || COLOR_RE.test(trimmed) ? trimmed : fallback;
+}
 function text(value: unknown, fallback: string, max = 400): string {
   return typeof value === "string" ? value.slice(0, max) : fallback;
 }
@@ -118,7 +127,7 @@ export function normalizeTheme(input: unknown): ThemeConfig {
   const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const d = DEFAULT_THEME;
   return {
-    mode: raw.mode === "light" ? "light" : "dark",
+    mode: raw.mode === "light" ? "light" : raw.mode === "auto" ? "auto" : "dark",
     bg: color(raw.bg, d.bg),
     sidebarBg: color(raw.sidebarBg, d.sidebarBg),
     cardBg: color(raw.cardBg, d.cardBg),
@@ -128,6 +137,8 @@ export function normalizeTheme(input: unknown): ThemeConfig {
     muted: color(raw.muted, d.muted),
     heading: color(raw.heading, d.heading),
     link: color(raw.link, d.link),
+    textColor: optionalColor(raw.textColor, d.textColor),
+    scrollbarColor: optionalColor(raw.scrollbarColor, d.scrollbarColor),
     accent: color(raw.accent, d.accent),
     buttonBg: color(raw.buttonBg, d.buttonBg),
     buttonText: color(raw.buttonText, d.buttonText),
@@ -192,6 +203,12 @@ const EXTENSION_MIME: Record<string, string> = {
   ".webm": "video/webm",
   ".mkv": "video/x-matroska",
   ".ogv": "video/ogg",
+  ".avi": "video/x-msvideo",
+  ".wmv": "video/x-ms-wmv",
+  ".flv": "video/x-flv",
+  ".mts": "video/mp2t",
+  ".m2ts": "video/mp2t",
+  ".3gp": "video/3gpp",
   ".mp3": "audio/mpeg",
   ".m4a": "audio/mp4",
   ".wav": "audio/wav",
@@ -221,8 +238,8 @@ function unsafeType(mime: string): boolean {
 }
 
 export function uploadLimitMb(): number {
-  const value = Number(process.env.MAX_UPLOAD_MB || 10240);
-  return Number.isFinite(value) && value > 0 ? value : 10240;
+  const value = Number(process.env.MAX_UPLOAD_MB || 51200);
+  return Number.isFinite(value) && value > 0 ? value : 51200;
 }
 
 /** Local disk works for `next dev` / `next start` on a real machine, but never on Vercel. */
@@ -333,6 +350,107 @@ export async function saveUploadStream(
     throw error;
   }
 
+  return { url: `/api/media/${folder}/${filename}`, key, size };
+}
+
+/* --------------------------- chunked local uploads --------------------------- */
+
+const CHUNK_ROOT = path.join(process.cwd(), ".uploads-tmp");
+const UPLOAD_ID = /^[a-f0-9-]{8,64}$/i;
+const MAX_CHUNKS = 20000;
+const MAX_CHUNK_BYTES = 64 * 1024 * 1024;
+
+function diskUploadCheck(): void {
+  if (storageMode() === "blob") throw new Error("Use the Blob client upload for object storage.");
+  if (!localDiskPersistent()) {
+    throw new Error("Uploads need persistent storage: add BLOB_READ_WRITE_TOKEN to this deployment's environment variables.");
+  }
+}
+
+/**
+ * Store one piece of a chunked upload. Browsers send 8 MB slices, so a very
+ * large film never sits in a single request that Node's 5-minute request
+ * timeout could cut off. Chunks live outside public/ and are assembled only
+ * when the client confirms every part arrived.
+ */
+export async function saveUploadChunk(
+  body: ReadableStream<Uint8Array>,
+  meta: { name: string; type: string; kind: keyof typeof MIME_GROUPS; uploadId: string; index: number; totalChunks: number }
+): Promise<void> {
+  diskUploadCheck();
+  const invalid = validateMeta(meta.name, meta.type, meta.kind);
+  if (invalid) throw new Error(invalid);
+  if (!UPLOAD_ID.test(meta.uploadId)) throw new Error("Invalid upload id.");
+  if (!Number.isInteger(meta.index) || !Number.isInteger(meta.totalChunks) || meta.totalChunks < 1 || meta.totalChunks > MAX_CHUNKS) {
+    throw new Error("Invalid chunk count.");
+  }
+  if (meta.index < 0 || meta.index >= meta.totalChunks) throw new Error("Invalid chunk index.");
+
+  const dir = path.join(CHUNK_ROOT, meta.uploadId);
+  await fs.mkdir(dir, { recursive: true });
+  const target = path.join(dir, String(meta.index).padStart(5, "0"));
+
+  let size = 0;
+  const counter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      size += chunk.length;
+      if (size > MAX_CHUNK_BYTES) {
+        callback(new Error("A single upload chunk was too large."));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+
+  try {
+    await pipeline(Readable.fromWeb(body as never), counter, fsSync.createWriteStream(target));
+  } catch (error) {
+    await fs.rm(target, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function finalizeChunkedUpload(args: {
+  uploadId: string;
+  name: string;
+  type: string;
+  kind: keyof typeof MIME_GROUPS;
+  totalChunks: number;
+}): Promise<{ url: string; key: string; size: number }> {
+  diskUploadCheck();
+  const invalid = validateMeta(args.name, args.type, args.kind);
+  if (invalid) throw new Error(invalid);
+  if (!UPLOAD_ID.test(args.uploadId)) throw new Error("Invalid upload id.");
+  if (!Number.isInteger(args.totalChunks) || args.totalChunks < 1 || args.totalChunks > MAX_CHUNKS) {
+    throw new Error("Invalid chunk count.");
+  }
+
+  const source = path.join(CHUNK_ROOT, args.uploadId);
+  const folder = args.kind === "document" ? "documents" : `${args.kind}s`;
+  const key = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName(args.name)}`;
+  const dir = path.join(process.cwd(), "public", "uploads", folder);
+  await fs.mkdir(dir, { recursive: true });
+  const filename = path.basename(key);
+  const target = path.join(dir, filename);
+  const limit = uploadLimitMb() * 1024 * 1024;
+
+  await fs.writeFile(target, Buffer.alloc(0));
+  let size = 0;
+  try {
+    for (let index = 0; index < args.totalChunks; index += 1) {
+      const part = path.join(source, String(index).padStart(5, "0"));
+      const stat = await fs.stat(part).catch(() => null);
+      if (!stat?.isFile()) throw new Error("The upload is incomplete. Please try again.");
+      size += stat.size;
+      if (size > limit) throw new Error(`File is larger than ${uploadLimitMb()} MB. Raise MAX_UPLOAD_MB.`);
+      await fs.appendFile(target, await fs.readFile(part));
+    }
+  } catch (error) {
+    await fs.rm(target, { force: true }).catch(() => undefined);
+    throw error;
+  }
+
+  await fs.rm(source, { recursive: true, force: true }).catch(() => undefined);
   return { url: `/api/media/${folder}/${filename}`, key, size };
 }
 

@@ -80,15 +80,10 @@ function PageHead({
       <div>
         {eyebrow && <span className="eyebrow">{eyebrow}</span>}
         <h1>{title}</h1>
-        {subtitle && <p className="muted">{subtitle}</p>}
       </div>
       {children && <div className="head-tools">{children}</div>}
     </header>
   );
-}
-
-function Notice({ tone = "info", children }: { tone?: "info" | "warn" | "success"; children: React.ReactNode }) {
-  return <div className={cx("notice", tone)}>{children}</div>;
 }
 
 function Field({
@@ -186,28 +181,31 @@ function UploadButton({
 }) {
   const { config, toast } = useApp();
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const onChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     setBusy(true);
+    setProgress(0);
     onBusy?.(true);
     try {
-      const result = await uploadFile(file, kind, config.storage);
+      const result = await uploadFile(file, kind, config.storage, setProgress);
       onUploaded(result);
       toast("File uploaded.", "success");
     } catch (caught) {
       toast(caught instanceof Error ? caught.message : "Upload failed.", "error");
     } finally {
       setBusy(false);
+      setProgress(0);
       onBusy?.(false);
     }
   };
   return (
     <>
       <button type="button" className={cx("btn", small && "small")} onClick={() => inputRef.current?.click()} disabled={busy}>
-        <Icon name="upload" size={15} /> {busy ? "Uploading…" : label}
+        <Icon name="upload" size={15} /> {busy ? (progress > 0 && progress < 100 ? `Uploading ${progress}%` : "Uploading…") : label}
       </button>
       <input ref={inputRef} type="file" accept={accept} onChange={onChange} hidden />
     </>
@@ -364,10 +362,6 @@ export function AuthPage() {
 
         {mode === "owner" && (
           <form className="auth-form" onSubmit={signIn}>
-            <p className="muted small">
-              The owner account comes from <code>OWNER_EMAIL</code> and <code>OWNER_PASSWORD</code> in the
-              environment. To reset it, update those values and run <code>npm run db:seed</code>.
-            </p>
             <Field label="Email" type="email" value={email} onChange={setEmail} placeholder="you@example.com" />
             <Field label="Password" type="password" value={password} onChange={setPassword} placeholder="Your password" />
             <button type="submit" className="btn btn-neon wide" disabled={busy}>
@@ -378,11 +372,6 @@ export function AuthPage() {
 
         {mode === "viewer" && (
           <form className="auth-form" onSubmit={viewerMode === "signin" ? signIn : register}>
-            <p className="muted small">
-              {viewerMode === "signin"
-                ? "Sign in with your email and password to like, comment, request downloads and keep a library."
-                : "Create a viewer account with an email and password. No verification email is sent."}
-            </p>
             {viewerMode === "register" && (
               <Field label="Display name (optional)" value={name} onChange={setName} placeholder="How your name appears" />
             )}
@@ -407,24 +396,11 @@ export function AuthPage() {
             </button>
           </form>
         )}
-
-        <p className="auth-foot">
-          Viewer accounts keep your library, likes and download requests across devices.
-        </p>
       </div>
 
       <div className="auth-side">
         <span className="hero-letter">G</span>
         <h2>Creator studio</h2>
-        <p className="muted">
-          Publish films, documentaries, highlights, photography, audio and the professional portfolio.
-          Approve downloads, moderate comments, manage live events and shape the whole appearance of the site.
-        </p>
-        <ul className="check-list">
-          <li><Icon name="check" size={16} /> Owner-only server-side authorization</li>
-          <li><Icon name="check" size={16} /> Email + password viewer accounts, no codes</li>
-          <li><Icon name="check" size={16} /> IPv4/IPv6-free privacy: no media is stored in PostgreSQL</li>
-        </ul>
       </div>
     </div>
   );
@@ -531,13 +507,6 @@ function StudioDashboard() {
               <small>{fmtCount(data.totals.likes)} likes</small>
             </Link>
           </div>
-
-          {totalProductions === 0 && (
-            <Notice tone="info">
-              <strong>Your studio is empty.</strong> Upload the first production, then build the professional portfolio.
-              Everything you publish appears on the public site immediately.
-            </Notice>
-          )}
 
           <div className="studio-columns">
             <section className="panel">
@@ -682,6 +651,7 @@ function UploadFormPage() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [fileName, setFileName] = useState("");
+  const [progress, setProgress] = useState(0);
 
   const update = (patch: Partial<UploadForm>) => setForm((current) => ({ ...current, ...patch }));
   const isAudio = form.type === "AUDIO";
@@ -693,9 +663,10 @@ function UploadFormPage() {
     if (!file) return;
     setError("");
     setUploading(true);
+    setProgress(0);
     setFileName(file.name);
     try {
-      const result = await uploadFile(file, media.kind, config.storage);
+      const result = await uploadFile(file, media.kind, config.storage, setProgress);
       const duration = await probeDuration(file);
       update({ mediaUrl: result.url, mediaKey: result.key, duration: duration ? String(duration) : form.duration });
       toast("Media uploaded.", "success");
@@ -704,6 +675,7 @@ function UploadFormPage() {
       setFileName("");
     } finally {
       setUploading(false);
+      setProgress(0);
     }
   };
 
@@ -747,26 +719,25 @@ function UploadFormPage() {
         <Link href="/studio/content" className="btn">All content</Link>
       </PageHead>
 
-      {config.storage === "local" && (
-        <Notice tone="warn">
-          Local disk storage is active. Files stream to <code>public/uploads</code> up to{" "}
-          <strong>{config.maxUploadMb} MB</strong> each. Add <code>BLOB_READ_WRITE_TOKEN</code> for permanent object storage on Vercel.
-        </Notice>
-      )}
-
       {error && <div className="form-error" role="alert">{error}</div>}
 
       <div className="upload-layout">
         <div className="upload-main">
           <section className="panel">
-            <div className="panel-head"><h2>1. Media</h2><span className="muted small">Stored outside PostgreSQL</span></div>
+            <div className="panel-head"><h2>1. Media</h2></div>
             <div className="type-switch">
               {(["VIDEO", "HIGHLIGHT", "DOCUMENTARY", "AUDIO", "IMAGE"] as MediaType[]).map((type) => (
                 <button
                   key={type}
                   type="button"
                   className={cx("type-chip", form.type === type && "active")}
-                  onClick={() => update({ type, mediaUrl: "", mediaKey: "", thumbnailUrl: type === "IMAGE" ? form.thumbnailUrl : form.thumbnailUrl })}
+                  onClick={() => update({
+                    type,
+                    mediaUrl: "",
+                    mediaKey: "",
+                    docLength: type === "VIDEO" ? "LONG" : "SHORT",
+                    collection: type === "IMAGE" ? (form.collection || "Fashion") : form.collection,
+                  })}
                 >
                   <Icon name={type === "VIDEO" ? "video" : type === "HIGHLIGHT" ? "highlights" : type === "DOCUMENTARY" ? "documentary" : type === "AUDIO" ? "audio" : "image"} size={16} />
                   {TYPE_LABEL[type]}
@@ -777,8 +748,8 @@ function UploadFormPage() {
             <label className={cx("dropzone", form.mediaUrl && "has-file")}>
               <input type="file" accept={media.accept} onChange={chooseMedia} disabled={uploading} hidden />
               <Icon name={uploading ? "upload" : form.mediaUrl ? "check" : "upload"} size={28} />
-              <strong>{uploading ? "Uploading…" : form.mediaUrl ? "Media ready" : `Choose ${media.label}`}</strong>
-              <span>{form.mediaUrl ? fileName || form.mediaUrl : "Click to browse. The original file is preserved in object storage."}</span>
+              <strong>{uploading ? (progress > 0 && progress < 100 ? `Uploading… ${progress}%` : "Uploading…") : form.mediaUrl ? "Media ready" : `Choose ${media.label}`}</strong>
+              <span>{form.mediaUrl ? fileName || form.mediaUrl : ""}</span>
             </label>
 
             {form.type !== "IMAGE" && (
@@ -791,7 +762,7 @@ function UploadFormPage() {
                   </div>
                   {form.thumbnailUrl && <img className="editor-preview-image" src={form.thumbnailUrl} alt="" />}
                 </div>
-                <Field label="Duration (seconds)" type="number" value={form.duration} onChange={(value) => update({ duration: value.replace(/[^\d]/g, "") })} hint="Detected automatically when possible." />
+                <Field label="Duration (seconds)" type="number" value={form.duration} onChange={(value) => update({ duration: value.replace(/[^\d]/g, "") })} />
               </div>
             )}
 
@@ -814,23 +785,34 @@ function UploadFormPage() {
             <Area label="Description" rows={6} value={form.description} onChange={(value) => update({ description: value })} placeholder="What is this production about?" />
             <div className="form-grid two">
               <Field label="Category" value={form.category} onChange={(value) => update({ category: value })} placeholder="Documentary, Music, Wedding…" />
-              <Field label="Collection / series" value={form.collection} onChange={(value) => update({ collection: value })} placeholder="Optional" />
-              {isAudio && <Field label="Artist" value={form.artist} onChange={(value) => update({ artist: value })} placeholder="Performer or composer" />}
-              {form.type === "DOCUMENTARY" && (
+              {form.type === "IMAGE" ? (
                 <label className="field">
-                  <span>Documentary length</span>
+                  <span>Photo collection</span>
+                  <select value={form.collection || "Fashion"} onChange={(event) => update({ collection: event.target.value })}>
+                    <option value="Fashion">Fashion</option>
+                    <option value="Commercial">Commercial</option>
+                    <option value="Sports">Sports</option>
+                  </select>
+                </label>
+              ) : (
+                <Field label="Collection / series" value={form.collection} onChange={(value) => update({ collection: value })} placeholder="Optional" />
+              )}
+              {isAudio && <Field label="Artist" value={form.artist} onChange={(value) => update({ artist: value })} placeholder="Performer or composer" />}
+              {(form.type === "DOCUMENTARY" || form.type === "VIDEO" || form.type === "HIGHLIGHT") && (
+                <label className="field">
+                  <span>{form.type === "DOCUMENTARY" ? "Documentary length" : "Video format"}</span>
                   <select value={form.docLength} onChange={(event) => update({ docLength: event.target.value === "LONG" ? "LONG" : "SHORT" })}>
-                    <option value="SHORT">Short form</option>
-                    <option value="LONG">Long form</option>
+                    <option value="LONG">Long video</option>
+                    <option value="SHORT">Short video</option>
                   </select>
                 </label>
               )}
-              <Field label="Captions file URL" value={form.captionsUrl} onChange={(value) => update({ captionsUrl: value })} placeholder="https://…/captions.vtt" hint="Optional WebVTT captions." />
+              <Field label="Captions file URL" value={form.captionsUrl} onChange={(value) => update({ captionsUrl: value })} placeholder="https://…/captions.vtt" />
             </div>
           </section>
 
           <section className="panel">
-            <div className="panel-head"><h2>3. Parts</h2><span className="muted small">Optional chapters of a larger work</span></div>
+            <div className="panel-head"><h2>3. Parts</h2></div>
             {form.parts.map((part, index) => (
               <div className="editor-row-card" key={index}>
                 <div className="editor-row-head">
@@ -860,7 +842,7 @@ function UploadFormPage() {
           </section>
 
           <section className="panel">
-            <div className="panel-head"><h2>4. Chapters</h2><span className="muted small">Timestamps shown in the player</span></div>
+            <div className="panel-head"><h2>4. Chapters</h2></div>
             {form.chapters.map((chapter, index) => (
               <div className="chapter-row" key={index}>
                 <Field label={`Chapter ${index + 1}`} value={chapter.title} onChange={(value) => update({ chapters: form.chapters.map((item, itemIndex) => itemIndex === index ? { ...item, title: value } : item) })} />
@@ -877,7 +859,6 @@ function UploadFormPage() {
         <aside className="upload-side">
           <section className="panel sticky">
             <h2>Publish</h2>
-            <p className="muted small">Drafts stay private. Publishing makes the work visible to everyone immediately.</p>
             <label className="field">
               <span>Release</span>
               <select value={form.status} onChange={(event) => update({ status: event.target.value as PublishStatus })}>
@@ -891,12 +872,12 @@ function UploadFormPage() {
             )}
 
             <div className="toggle-stack">
-              <Toggle label="Feature on home" checked={form.featured} onChange={(checked) => update({ featured: checked })} hint="Shown as the hero feature." />
-              <Toggle label="Allow download requests" checked={form.downloadAllowed} onChange={(checked) => update({ downloadAllowed: checked })} hint="Every download still needs your approval." />
+              <Toggle label="Feature on home" checked={form.featured} onChange={(checked) => update({ featured: checked })} />
+              <Toggle label="Allow download requests" checked={form.downloadAllowed} onChange={(checked) => update({ downloadAllowed: checked })} />
               {isAudio && (
                 <>
-                  <Toggle label="Add to music library" checked={form.inMusicLibrary} onChange={(checked) => update({ inMusicLibrary: checked })} hint="Appears in the floating soundtrack player." />
-                  <Toggle label="Make the default track" checked={form.isDefaultTrack} onChange={(checked) => update({ isDefaultTrack: checked })} hint="Selected first when the portfolio opens." />
+                  <Toggle label="Add to music library" checked={form.inMusicLibrary} onChange={(checked) => update({ inMusicLibrary: checked })} />
+                  <Toggle label="Make the default track" checked={form.isDefaultTrack} onChange={(checked) => update({ isDefaultTrack: checked })} />
                 </>
               )}
             </div>
@@ -909,7 +890,6 @@ function UploadFormPage() {
                 <button type="button" className="btn wide" disabled={busy || uploading} onClick={() => save("PUBLISHED")}>Publish now</button>
               )}
             </div>
-            <p className="muted small">Media never enters the database. PostgreSQL stores only the title, description, metadata and the storage URL.</p>
           </section>
         </aside>
       </div>
@@ -1169,13 +1149,24 @@ function ContentManagerInner() {
                   <Area label="Description" rows={6} value={draft.description} onChange={(value) => patch({ description: value })} />
                   <div className="form-grid two">
                     <Field label="Category" value={draft.category} onChange={(value) => patch({ category: value })} />
-                    <Field label="Collection / series" value={draft.collection} onChange={(value) => patch({ collection: value })} />
-                    {draft.type === "DOCUMENTARY" && (
+                    {draft.type === "IMAGE" ? (
                       <label className="field">
-                        <span>Documentary length</span>
-                        <select value={draft.docLength} onChange={(event) => patch({ docLength: event.target.value === "LONG" ? "LONG" : "SHORT" })}>
-                          <option value="SHORT">Short form</option>
-                          <option value="LONG">Long form</option>
+                        <span>Photo collection</span>
+                        <select value={draft.collection || "Fashion"} onChange={(event) => patch({ collection: event.target.value })}>
+                          <option value="Fashion">Fashion</option>
+                          <option value="Commercial">Commercial</option>
+                          <option value="Sports">Sports</option>
+                        </select>
+                      </label>
+                    ) : (
+                      <Field label="Collection / series" value={draft.collection} onChange={(value) => patch({ collection: value })} />
+                    )}
+                    {(draft.type === "DOCUMENTARY" || draft.type === "VIDEO" || draft.type === "HIGHLIGHT") && (
+                      <label className="field">
+                        <span>{draft.type === "DOCUMENTARY" ? "Documentary length" : "Video format"}</span>
+                        <select value={draft.docLength === "SHORT" ? "SHORT" : "LONG"} onChange={(event) => patch({ docLength: event.target.value === "LONG" ? "LONG" : "SHORT" })}>
+                          <option value="LONG">Long video</option>
+                          <option value="SHORT">Short video</option>
                         </select>
                       </label>
                     )}
@@ -1197,7 +1188,7 @@ function ContentManagerInner() {
                 </section>
 
                 <section className="panel">
-                  <div className="panel-head"><h2>Media</h2><span className="muted small">Files stay in object storage</span></div>
+                  <div className="panel-head"><h2>Media</h2></div>
                   <div className="form-grid two">
                     <div className="field">
                       <span>Main file</span>
@@ -1224,7 +1215,6 @@ function ContentManagerInner() {
                       {draft.thumbnailUrl && <img className="editor-preview-image" src={draft.thumbnailUrl} alt="" />}
                     </div>
                   </div>
-                  {config.storage === "local" && <p className="muted small">Local disk storage is active (streamed, max {config.maxUploadMb} MB per file).</p>}
                 </section>
 
                 <section className="panel">
@@ -1489,7 +1479,7 @@ function CommentsInner() {
       {error && <ErrorState message={error} retry={load} />}
 
       {!loading && !error && items.length === 0 && (
-        <EmptyState title="No comments found" body="Signed-in viewers can comment on productions. Comments appear here for moderation." />
+        <EmptyState title="No comments found" />
       )}
 
       {!loading && !error && items.length > 0 && (
@@ -1526,24 +1516,6 @@ function CommentsInner() {
 /* -------------------------------------------------------------------------- */
 /* Settings                                                                   */
 /* -------------------------------------------------------------------------- */
-
-type ColorKey = "bg" | "sidebarBg" | "cardBg" | "inputBg" | "border" | "text" | "muted" | "heading" | "link" | "accent" | "buttonBg" | "buttonText" | "glowColor" | "trailColor" | "marqueeBg" | "marqueeTextColor";
-
-const COLOR_FIELDS: Array<[ColorKey, string]> = [
-  ["bg", "Page background"],
-  ["sidebarBg", "Sidebar background"],
-  ["cardBg", "Card background"],
-  ["inputBg", "Input background"],
-  ["border", "Borders"],
-  ["text", "Body text"],
-  ["muted", "Muted text"],
-  ["heading", "Headings"],
-  ["link", "Links"],
-  ["accent", "Accent / neon"],
-  ["buttonBg", "Button background"],
-  ["buttonText", "Button text"],
-  ["glowColor", "Glow colour"],
-];
 
 function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
@@ -1644,13 +1616,8 @@ function SettingsInner() {
         <button type="button" className="btn btn-neon" onClick={saveTheme} disabled={busy}>{busy ? "Saving…" : "Save appearance"}</button>
       </PageHead>
 
-      <Notice tone="info">
-        Changes preview immediately on this page. Visitors only see them after you press <strong>Save appearance</strong>.
-        Reduced-motion preferences are always respected.
-      </Notice>
-
       <div className="settings-tabs">
-        {([["appearance", "Appearance"], ["motion", "Trail & marquee"], ["site", "Site & portfolio"], ["account", "Account & system"]] as const).map(([value, label]) => (
+        {([["appearance", "Appearance"], ["site", "Site & portfolio"], ["account", "Account & system"]] as const).map(([value, label]) => (
           <button key={value} type="button" className={cx(tab === value && "active")} onClick={() => setTab(value)}>{label}</button>
         ))}
       </div>
@@ -1658,42 +1625,11 @@ function SettingsInner() {
       {tab === "appearance" && (
         <div className="settings-grid">
           <section className="panel">
-            <div className="panel-head"><h2>Theme</h2></div>
-            <div className="segmented">
-              {(["dark", "light"] as const).map((mode) => (
-                <button key={mode} type="button" className={cx(draft.mode === mode && "active")} onClick={() => update({ mode })}>{mode === "dark" ? "Dark cinematic" : "Light"}</button>
-              ))}
-            </div>
-            <div className="form-grid two">
-              <label className="field">
-                <span>Heading font</span>
-                <select value={draft.fontHeading} onChange={(event) => update({ fontHeading: event.target.value })}>
-                  <option value="'Helvetica Neue', Arial, sans-serif">Helvetica / clean sans</option>
-                  <option value="Georgia, 'Times New Roman', serif">Georgia / editorial serif</option>
-                  <option value="'Courier New', monospace">Courier / technical</option>
-                  <option value="Arial, sans-serif">Arial / neutral</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>Body font</span>
-                <select value={draft.fontBody} onChange={(event) => update({ fontBody: event.target.value })}>
-                  <option value="'Inter', 'Segoe UI', Arial, sans-serif">Inter / interface</option>
-                  <option value="'Segoe UI', Arial, sans-serif">Segoe UI / system</option>
-                  <option value="Georgia, 'Times New Roman', serif">Georgia / editorial</option>
-                  <option value="'Courier New', monospace">Courier / technical</option>
-                </select>
-              </label>
-            </div>
-            <label className="range-field"><span>Corner radius: {draft.radius}px</span><input type="range" min={0} max={34} value={draft.radius} onChange={(event) => update({ radius: Number(event.target.value) })} /></label>
-            <label className="range-field"><span>Glow intensity: {Math.round(draft.glowIntensity * 100)}%</span><input type="range" min={0} max={1} step={0.05} value={draft.glowIntensity} onChange={(event) => update({ glowIntensity: Number(event.target.value) })} /></label>
-          </section>
-
-          <section className="panel">
             <div className="panel-head"><h2>Colours</h2></div>
             <div className="color-grid">
-              {COLOR_FIELDS.map(([key, label]) => (
-                <ColorField key={key} label={label} value={draft[key]} onChange={(value) => update({ [key]: value } as Partial<ThemeConfig>)} />
-              ))}
+              <ColorField label="Text colour" value={draft.textColor || "#ffffff"} onChange={(value) => update({ textColor: value })} />
+              <ColorField label="Scroll bar colour" value={draft.scrollbarColor || "#1FDCC4"} onChange={(value) => update({ scrollbarColor: value })} />
+              <ColorField label="Mouse trail colour" value={draft.trailColor} onChange={(value) => update({ trailColor: value })} />
             </div>
           </section>
 
@@ -1702,60 +1638,11 @@ function SettingsInner() {
             <div className="preview-card">
               <span className="eyebrow"><span className="live-dot on" /> GAD&apos;S PROJECT</span>
               <h3>Stories worth keeping.</h3>
-              <p className="muted">This is how cards, buttons and typography will feel across the site.</p>
               <div className="button-row">
                 <button type="button" className="btn btn-neon">Primary action</button>
                 <button type="button" className="btn">Secondary</button>
               </div>
               <div className="preview-chips"><span>Documentaries</span><span>Photography</span><span>Audio</span></div>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {tab === "motion" && (
-        <div className="settings-grid">
-          <section className="panel">
-            <div className="panel-head"><h2>Mouse trail</h2><span className="muted small">Desktop pointer only</span></div>
-            <Toggle label="Enable the mouse trail" checked={draft.trailEnabled} onChange={(checked) => update({ trailEnabled: checked })} hint="Automatically disabled on touch devices and with reduced motion." />
-            <ColorField label="Trail colour" value={draft.trailColor} onChange={(value) => update({ trailColor: value })} />
-            <label className="range-field"><span>Length: {draft.trailLength} points</span><input type="range" min={4} max={60} value={draft.trailLength} onChange={(event) => update({ trailLength: Number(event.target.value) })} /></label>
-            <label className="range-field"><span>Fade speed: {draft.trailSpeed.toFixed(2)}</span><input type="range" min={0.02} max={0.5} step={0.01} value={draft.trailSpeed} onChange={(event) => update({ trailSpeed: Number(event.target.value) })} /></label>
-            <label className="range-field"><span>Opacity: {Math.round(draft.trailOpacity * 100)}%</span><input type="range" min={0.05} max={1} step={0.05} value={draft.trailOpacity} onChange={(event) => update({ trailOpacity: Number(event.target.value) })} /></label>
-          </section>
-
-          <section className="panel">
-            <div className="panel-head"><h2>Announcement marquee</h2></div>
-            <Toggle label="Show the marquee" checked={draft.marqueeEnabled} onChange={(checked) => update({ marqueeEnabled: checked })} />
-            <Field label="Marquee text" value={draft.marqueeText} onChange={(value) => update({ marqueeText: value })} />
-            <div className="button-row">
-              <UploadButton label="Marquee image" accept="image/*" kind="image" small onUploaded={(result) => update({ marqueeImage: result.url })} />
-              {draft.marqueeImage && <button type="button" className="btn small danger" onClick={() => update({ marqueeImage: "" })}>Remove image</button>}
-            </div>
-            {draft.marqueeImage && <img className="editor-preview-image" src={draft.marqueeImage} alt="" />}
-            <div className="segmented">
-              {(["left", "right"] as const).map((direction) => (
-                <button key={direction} type="button" className={cx(draft.marqueeDirection === direction && "active")} onClick={() => update({ marqueeDirection: direction })}>{direction === "left" ? "Scroll left" : "Scroll right"}</button>
-              ))}
-            </div>
-            <label className="range-field"><span>Speed: {draft.marqueeSpeed}</span><input type="range" min={2} max={80} value={draft.marqueeSpeed} onChange={(event) => update({ marqueeSpeed: Number(event.target.value) })} /></label>
-            <div className="color-grid">
-              <ColorField label="Marquee background" value={draft.marqueeBg} onChange={(value) => update({ marqueeBg: value })} />
-              <ColorField label="Marquee text" value={draft.marqueeTextColor} onChange={(value) => update({ marqueeTextColor: value })} />
-            </div>
-          </section>
-
-          <section className="panel preview-panel">
-            <div className="panel-head"><h2>Preview</h2></div>
-            <div className="marquee-preview" style={{ background: draft.marqueeBg, color: draft.marqueeTextColor }}>
-              {draft.marqueeImage && <img src={draft.marqueeImage} alt="" />}
-              <span>{draft.marqueeText || "Your announcement appears here."}</span>
-            </div>
-            <div className="trail-preview">
-              <span style={{ background: draft.trailColor, opacity: draft.trailOpacity }} />
-              <span style={{ background: draft.trailColor, opacity: draft.trailOpacity * 0.7 }} />
-              <span style={{ background: draft.trailColor, opacity: draft.trailOpacity * 0.4 }} />
-              <p className="muted small">Move the pointer around the site to see the real trail.</p>
             </div>
           </section>
         </div>
@@ -1773,7 +1660,6 @@ function SettingsInner() {
 
           <section className="panel">
             <div className="panel-head"><h2>Professional portfolio</h2></div>
-            <p className="muted">The portfolio is edited section by section with drafts and a publish snapshot.</p>
             <Link href="/studio/portfolio" className="btn btn-neon"><Icon name="portfolio" size={16} /> Open portfolio editor</Link>
             <Link href="/portfolio" className="btn"><Icon name="eye" size={16} /> Preview portfolio</Link>
           </section>
@@ -1781,11 +1667,6 @@ function SettingsInner() {
           <section className="panel">
             <div className="panel-head"><h2>Media storage</h2></div>
             <p><span className={cx("pill", config.storage === "blob" ? "ok" : "warn")}>{config.storage === "blob" ? "Vercel Blob" : "Local disk storage"}</span></p>
-            <p className="muted small">
-              {config.storage === "blob"
-                ? "Large files upload directly to Vercel Blob in resumable chunks (up to 100 GB). PostgreSQL stores only metadata and URLs."
-                : `Files stream to public/uploads up to ${config.maxUploadMb} MB each on this machine. Add BLOB_READ_WRITE_TOKEN on Vercel for permanent object storage.`}
-            </p>
           </section>
         </div>
       )}
@@ -1808,13 +1689,13 @@ function SettingsInner() {
               <li><span>Streaming provider</span><span className={cx("pill", config.streamingConfigured ? "ok" : "warn")}>{config.streamingConfigured ? "Configured" : "Playback URL mode"}</span></li>
               <li><span>Object storage</span><span className={cx("pill", config.storage === "blob" ? "ok" : "warn")}>{config.storage === "blob" ? "Vercel Blob" : "Local (dev)"}</span></li>
             </ul>
-            <p className="muted small">Secrets are read from environment variables only. They are never stored in the database or shown to visitors.</p>
           </section>
 
           <section className="panel">
             <div className="panel-head"><h2>Reset appearance</h2></div>
-            <p className="muted small">Load the default cinematic theme into the preview, then save to apply it.</p>
-            <button type="button" className="btn" onClick={() => { setDraft(FALLBACK_THEME); applyPreview(FALLBACK_THEME); }}>Load defaults</button>
+            <div className="button-row">
+              <button type="button" className="btn" onClick={() => { setDraft(FALLBACK_THEME); applyPreview(FALLBACK_THEME); }}>Load defaults</button>
+            </div>
           </section>
         </div>
       )}
@@ -1954,12 +1835,6 @@ function LiveStudioInner() {
         <button type="button" className="btn" onClick={load} disabled={loading}><Icon name="eye" size={16} /> Refresh</button>
       </PageHead>
 
-      <Notice tone="warn">
-        <strong>Honest limits:</strong> browsers cannot publish RTMP/HLS streams by themselves. This studio manages the event and plays a provider URL
-        (for example a Vercel-compatible streaming provider, Mux, Cloudflare Stream or an RTMP provider). The camera below is a private local preview only — it never appears on the public site.
-        {!config.streamingConfigured && " No provider playback URL is configured in this environment."}
-      </Notice>
-
       <div className="live-layout">
         <div className="live-main">
           <section className="panel">
@@ -2089,7 +1964,6 @@ function LocalCameraPreview() {
       <div className="button-row">
         {active ? <button type="button" className="btn danger" onClick={stop}>Stop preview</button> : <button type="button" className="btn btn-neon" onClick={() => start()}>Start local preview</button>}
       </div>
-      <p className="muted small">Private to this browser tab. Nothing is transmitted or recorded.</p>
     </section>
   );
 }
@@ -2297,7 +2171,7 @@ function AdminInner() {
 
       {!loading && !error && tab === "users" && (
         <section className="panel">
-          <div className="panel-head"><h2>Accounts</h2><span className="muted small">The owner is the only administrator</span></div>
+          <div className="panel-head"><h2>Accounts</h2></div>
           {users.length === 0 ? <p className="empty">No accounts yet. Viewers appear after creating an account.</p> : (
             <div className="table-wrap">
               <table className="data-table">

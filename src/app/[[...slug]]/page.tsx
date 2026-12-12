@@ -13,6 +13,8 @@ import {
   PersonalizePage,
   SearchPage,
   SectionListPage,
+  ShortsPage,
+  VideosPage,
   WatchPage,
 } from "@/components/Public";
 import { PortfolioPage, PortfolioEditor } from "@/components/Portfolio";
@@ -46,8 +48,10 @@ function RouteView() {
   switch (first) {
     case "highlights":
       return <HighlightsPage />;
+    case "shorts":
+      return <ShortsPage />;
     case "videos":
-      return <SectionListPage type="VIDEO" title="Videos" subtitle="Ordinary video productions, published by the owner." />;
+      return <VideosPage />;
     case "documentaries":
       return <SectionListPage type="DOCUMENTARY" title="Documentaries" subtitle="Short and long-form documentary films." documentary />;
     case "images":

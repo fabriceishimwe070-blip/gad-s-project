@@ -20,6 +20,8 @@ import {
   logActivity,
   saveUpload,
   saveUploadStream,
+  saveUploadChunk,
+  finalizeChunkedUpload,
   storageMode,
   uploadLimitMb,
   validateFile,
@@ -102,7 +104,14 @@ function cardWhere(search: URLSearchParams, owner: boolean): Prisma.ProductionWh
   const category = search.get("category");
   if (category) where.category = category;
   const docLength = search.get("docLength");
-  if (docLength) where.docLength = docLength;
+  if (docLength === "LONG") {
+    where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { OR: [{ docLength: "LONG" }, { docLength: null }] }];
+  } else if (docLength) {
+    where.docLength = docLength;
+  }
+  if (search.get("shorts") === "1") {
+    where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { OR: [{ type: "HIGHLIGHT" }, { type: "VIDEO", docLength: "SHORT" }] }];
+  }
   if (search.get("featured") === "1") where.featured = true;
   if (search.get("music") === "1") where.inMusicLibrary = true;
   const collection = search.get("collection");
@@ -290,9 +299,6 @@ async function blobUpload(request: NextRequest, owner: SessionUser) {
       addRandomSuffix: true,
       tokenPayload: JSON.stringify({ userId: owner.id }),
     }),
-    onUploadCompleted: async () => {
-      // Metadata is written by /api/productions after the client finishes.
-    },
   });
   return json(result);
 }
@@ -846,6 +852,14 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     const owner = await requireOwner();
     if (!owner) fail("Owner access required.", 403);
     const sections = await prisma.portfolioSection.findMany();
+    const visibleIds = new Set<string>();
+    for (const section of sections) {
+      if (!section.visible) continue;
+      const content = (section.draftContent ?? section.content) as Record<string, unknown>;
+      if (Array.isArray(content?.productionIds)) {
+        for (const id of content.productionIds) if (typeof id === "string") visibleIds.add(id);
+      }
+    }
     await prisma.$transaction([
       ...sections.map((section) =>
         prisma.portfolioSection.update({
@@ -854,6 +868,12 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         })
       ),
       prisma.siteSetting.upsert({ where: { key: "portfolio" }, update: { value: { published: true } }, create: { key: "portfolio", value: { published: true } } }),
+      // Anything shown inside a published portfolio is visible to everyone,
+      // even if the owner forgot to publish that single production.
+      prisma.production.updateMany({
+        where: { id: { in: [...visibleIds] }, status: { not: "PUBLISHED" } },
+        data: { status: "PUBLISHED", publishedAt: new Date() },
+      }),
     ]);
     await logActivity("portfolio.published", "Portfolio published", owner);
     return json({ ok: true });
@@ -916,8 +936,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         featured: Boolean(body.featured),
         inMusicLibrary: type === "AUDIO" && Boolean(body.inMusicLibrary),
         isDefaultTrack: type === "AUDIO" && Boolean(body.isDefaultTrack),
-        docLength: type === "DOCUMENTARY" ? (body.docLength === "LONG" ? "LONG" : "SHORT") : null,
-        collection: str(body.collection, 120) || null,
+        docLength: ["DOCUMENTARY", "VIDEO", "HIGHLIGHT"].includes(type) ? (body.docLength === "LONG" ? "LONG" : "SHORT") : null,
+        collection: str(body.collection, 120) || (type === "IMAGE" ? "Fashion" : null),
         sortOrder: clampInt(body.sortOrder, 0, 0, 500),
       },
     });
@@ -1028,6 +1048,58 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     const owner = await requireOwner();
     if (!owner) fail("Owner access required.", 403);
     return blobUpload(request, owner);
+  }
+
+  if (method === "POST" && route === "upload/chunk") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    const kind = String(url.searchParams.get("kind") || "").toLowerCase();
+    if (!["video", "image", "audio", "document"].includes(kind)) fail("Invalid upload type.");
+    const uploadId = String(url.searchParams.get("uploadId") || "");
+    const index = Number(url.searchParams.get("index"));
+    const totalChunks = Number(url.searchParams.get("chunks"));
+    let name = "upload";
+    try {
+      name = decodeURIComponent(request.headers.get("x-file-name") || "upload");
+    } catch {
+      name = "upload";
+    }
+    const type = request.headers.get("x-file-type") || "application/octet-stream";
+    if (!request.body) fail("No file data received.");
+    try {
+      await saveUploadChunk(request.body, {
+        name,
+        type,
+        kind: kind as "video" | "image" | "audio" | "document",
+        uploadId,
+        index,
+        totalChunks,
+      });
+      return json({ ok: true, index });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Part of the upload failed.", 500);
+    }
+  }
+
+  if (method === "POST" && route === "upload/complete") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    const body = await readJson<{ uploadId?: string; totalChunks?: number; kind?: string; name?: string; type?: string }>(request);
+    const kind = String(body.kind || "").toLowerCase();
+    if (!["video", "image", "audio", "document"].includes(kind)) fail("Invalid upload type.");
+    try {
+      const result = await finalizeChunkedUpload({
+        uploadId: String(body.uploadId || ""),
+        totalChunks: Number(body.totalChunks),
+        kind: kind as "video" | "image" | "audio" | "document",
+        name: String(body.name || "upload"),
+        type: String(body.type || "application/octet-stream"),
+      });
+      await logActivity("upload.saved", `${body.name || "file"} (${Math.round(result.size / 1024)} KB)`, owner);
+      return json(result);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "The upload could not be finished.", 500);
+    }
   }
 
   if (method === "POST" && route === "upload") {
@@ -1323,10 +1395,13 @@ async function route(request: NextRequest, context: { params: Promise<{ path?: s
     if (error instanceof HttpError) return json({ error: error.message }, error.status);
     const message = error instanceof Error ? error.message : "Unexpected server error.";
     console.error("[api]", request.method, request.nextUrl.pathname, message);
+    if (/fetch failed|econnrefused|econnreset|enotfound|etimedout|socket hang up|network/i.test(message)) {
+      return json({ error: "The server lost its connection. Please try again." }, 503);
+    }
     const clientMessage = /database|prisma|connect|relation|syntax/i.test(message)
-      ? "Database error. Check DATABASE_URL and run \"npm run db:push\" to create the schema."
+      ? "The database is not reachable right now. Please try again."
       : process.env.NODE_ENV === "production"
-        ? "Unexpected server error."
+        ? "Something went wrong. Please try again."
         : message;
     return json({ error: clientMessage }, 500);
   }

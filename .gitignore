@@ -18,6 +18,7 @@ next-env.d.ts
 
 # uploads created locally (development only)
 public/uploads/
+.uploads-tmp/
 
 # prisma local artifacts
 prisma/dev.db
