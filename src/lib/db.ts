@@ -463,8 +463,25 @@ export async function notifyOwner(type: NotificationType | keyof typeof Notifica
 }
 
 export async function logActivity(action: string, detail?: string, actor?: { id?: string | null; email?: string | null }) {
+  const cleanDetail = detail?.slice(0, 1000) ?? null;
+  // Never record the same event twice in quick succession (double clicks,
+  // retried requests). Existing history is left untouched.
+  try {
+    const recent = await prisma.activityLog.findFirst({
+      where: {
+        action,
+        detail: cleanDetail,
+        actorId: actor?.id || null,
+        createdAt: { gte: new Date(Date.now() - 15_000) },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    if (recent) return recent;
+  } catch {
+    /* logging must never block the real action */
+  }
   return prisma.activityLog.create({
-    data: { action, detail: detail?.slice(0, 1000), actorId: actor?.id || null, actorEmail: actor?.email || null },
+    data: { action, detail: cleanDetail ?? undefined, actorId: actor?.id || null, actorEmail: actor?.email || null },
   });
 }
 

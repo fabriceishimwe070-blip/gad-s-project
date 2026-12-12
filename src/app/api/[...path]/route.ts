@@ -250,6 +250,16 @@ function portContent(row: { content: unknown; draftContent: unknown }): Record<s
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
+/** Order-independent comparison so an unchanged draft never re-publishes. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((entry) => stableJson(entry)).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 async function portfolioData(user: SessionUser | null) {
   const owner = user?.role === "OWNER";
   const setting = await prisma.siteSetting.findUnique({ where: { key: "portfolio" } });
@@ -851,15 +861,32 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   if (method === "POST" && route === "portfolio/publish") {
     const owner = await requireOwner();
     if (!owner) fail("Owner access required.", 403);
-    const sections = await prisma.portfolioSection.findMany();
+    const [sections, setting] = await Promise.all([
+      prisma.portfolioSection.findMany(),
+      prisma.siteSetting.findUnique({ where: { key: "portfolio" } }),
+    ]);
+    const alreadyPublished = Boolean(setting?.value && typeof setting.value === "object" && (setting.value as Record<string, unknown>).published);
     const visibleIds = new Set<string>();
+    let changed = !alreadyPublished;
     for (const section of sections) {
+      const nextContent = section.draftContent ?? section.content;
+      if (section.published !== section.visible) changed = true;
+      if (stableJson(nextContent) !== stableJson(section.content)) changed = true;
       if (!section.visible) continue;
-      const content = (section.draftContent ?? section.content) as Record<string, unknown>;
+      const content = nextContent as Record<string, unknown>;
       if (Array.isArray(content?.productionIds)) {
         for (const id of content.productionIds) if (typeof id === "string") visibleIds.add(id);
       }
     }
+    if (!changed && visibleIds.size) {
+      const unpublished = await prisma.production.count({
+        where: { id: { in: [...visibleIds] }, status: { not: "PUBLISHED" } },
+      });
+      if (unpublished > 0) changed = true;
+    }
+    // Publishing an already-published portfolio with no edits must not create
+    // another activity entry or touch the database again.
+    if (!changed) return json({ ok: true, changed: false });
     await prisma.$transaction([
       ...sections.map((section) =>
         prisma.portfolioSection.update({
@@ -876,7 +903,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       }),
     ]);
     await logActivity("portfolio.published", "Portfolio published", owner);
-    return json({ ok: true });
+    return json({ ok: true, changed: true });
   }
   if (method === "POST" && route === "portfolio/unpublish") {
     const owner = await requireOwner();

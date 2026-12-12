@@ -135,6 +135,7 @@ export function PortfolioPage() {
   const [data, setData] = useState<PortfolioData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [publishing, setPublishing] = useState(false);
   const owner = user?.role === "OWNER";
 
   const load = useCallback(async () => {
@@ -189,7 +190,25 @@ export function PortfolioPage() {
           <span><Icon name="eye" size={16} /> Draft preview — visitors cannot see this portfolio until you publish it.</span>
           <div>
             <Link href="/studio/portfolio" className="btn btn-neon">Open editor</Link>
-            <button type="button" className="btn" onClick={async () => { await api("/api/portfolio/publish", { method: "POST" }); await load(); }}>Publish now</button>
+            <button
+              type="button"
+              className="btn"
+              disabled={publishing}
+              onClick={async () => {
+                if (publishing) return;
+                setPublishing(true);
+                try {
+                  await api("/api/portfolio/publish", { method: "POST" });
+                  await load();
+                } catch (caught) {
+                  setError(caught instanceof Error ? caught.message : "Could not publish the portfolio.");
+                } finally {
+                  setPublishing(false);
+                }
+              }}
+            >
+              {publishing ? "Publishing…" : "Publish now"}
+            </button>
           </div>
         </div>
       )}
@@ -817,8 +836,8 @@ export function PortfolioEditor() {
           body: JSON.stringify({ id: section.id, title: section.title, content: contentOf(section) }),
         });
       }
-      await api("/api/portfolio/publish", { method: "POST" });
-      toast("Portfolio published. Visitors can now see it.", "success");
+      const result = await api<{ changed?: boolean }>("/api/portfolio/publish", { method: "POST" });
+      toast(result?.changed === false ? "Portfolio is already up to date." : "Portfolio published. Visitors can now see it.", "success");
       await load();
     } catch (caught) {
       toast(caught instanceof Error ? caught.message : "Could not publish portfolio.", "error");
