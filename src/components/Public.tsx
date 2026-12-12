@@ -197,7 +197,7 @@ function PreviewThumb({ production, vertical, autoplay = false }: { production: 
   return (
     <div className={cx("card-thumb", vertical && "vertical")}>
       {isVideo && src ? (
-        <video ref={ref} src={src} poster={poster} muted loop playsInline autoPlay={autoplay} preload={autoplay ? "auto" : "none"} aria-hidden="true" />
+        <video ref={ref} src={src} poster={poster} muted loop playsInline preload={autoplay ? "metadata" : "none"} aria-hidden="true" />
       ) : poster ? (
         <img src={poster} alt={production.title} loading="lazy" />
       ) : (
