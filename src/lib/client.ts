@@ -46,6 +46,7 @@ export type ThemeConfig = {
   marqueeEnabled: boolean;
   marqueeText: string;
   marqueeImage: string;
+  marqueeFont: string;
   marqueeDirection: "left" | "right";
   marqueeSpeed: number;
   marqueeBg: string;

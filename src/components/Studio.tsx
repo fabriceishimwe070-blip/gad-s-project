@@ -1887,6 +1887,7 @@ function SettingsInner() {
                 {draft.marqueeEnabled ? (marqueeHasContent ? "Active" : "Needs content") : "Hidden"}
               </span>
             </div>
+            <p className="muted small">Only the message and image you enter here are shown on the site. Leave both empty to hide the bar.</p>
             <Toggle
               label="Show the marquee on public pages"
               checked={draft.marqueeEnabled}
@@ -1900,7 +1901,7 @@ function SettingsInner() {
                 maxLength={240}
                 value={draft.marqueeText}
                 onChange={(event) => update({ marqueeText: event.target.value })}
-                placeholder="GAD'S PROJECT - Stories, documentaries, photography and sound."
+                placeholder="Type the message visitors will see."
               />
               <small className="field-hint">{draft.marqueeText.length}/240 characters. Leave the message empty to show only the image.</small>
             </label>
@@ -1932,6 +1933,35 @@ function SettingsInner() {
               <ColorField label="Bar background" value={draft.marqueeBg} onChange={(value) => update({ marqueeBg: value })} />
               <ColorField label="Text colour" value={draft.marqueeTextColor} onChange={(value) => update({ marqueeTextColor: value })} />
             </div>
+            <label className="field">
+              <span>Font family</span>
+              <input
+                type="text"
+                list="marquee-font-options"
+                maxLength={120}
+                value={draft.marqueeFont}
+                onChange={(event) => update({ marqueeFont: event.target.value })}
+                placeholder="'Helvetica Neue', Arial, sans-serif"
+              />
+              <datalist id="marquee-font-options">
+                <option value="'Helvetica Neue', Arial, sans-serif" />
+                <option value="Arial, Helvetica, sans-serif" />
+                <option value="'Segoe UI', Tahoma, sans-serif" />
+                <option value="Verdana, Geneva, sans-serif" />
+                <option value="Georgia, 'Times New Roman', serif" />
+                <option value="'Times New Roman', Times, serif" />
+                <option value="'Courier New', Courier, monospace" />
+                <option value="Impact, Haettenschweiler, sans-serif" />
+                <option value="'Trebuchet MS', 'Lucida Sans', sans-serif" />
+                <option value="system-ui, sans-serif" />
+                <option value="serif" />
+                <option value="sans-serif" />
+                <option value="cursive" />
+                <option value="fantasy" />
+                <option value="monospace" />
+              </datalist>
+              <small className="field-hint">Type any CSS font-family. Leave empty to use the site font.</small>
+            </label>
             <Field
               label="Image URL (optional)"
               value={draft.marqueeImage}
@@ -1966,15 +1996,18 @@ function SettingsInner() {
             {draft.marqueeEnabled && marqueeHasContent ? (
               <div
                 className={cx("marquee", draft.marqueeDirection === "right" && "reverse", "marquee-settings-preview")}
-                style={{ background: draft.marqueeBg, color: draft.marqueeTextColor, ["--mq-speed" as string]: marqueeDuration }}
+                style={{
+                  background: draft.marqueeBg,
+                  color: draft.marqueeTextColor,
+                  fontFamily: draft.marqueeFont || undefined,
+                  ["--mq-speed" as string]: marqueeDuration,
+                }}
               >
                 <div className="marquee-track">
-                  {[0, 1].map((copy) => (
-                    <span className="marquee-item" key={copy}>
-                      {marqueeImage && <img src={marqueeImage} alt="" />}
-                      <span>{marqueeText}</span>
-                    </span>
-                  ))}
+                  <span className="marquee-item">
+                    {marqueeImage && <img src={marqueeImage} alt="" />}
+                    {marqueeText && <span>{marqueeText}</span>}
+                  </span>
                 </div>
               </div>
             ) : (

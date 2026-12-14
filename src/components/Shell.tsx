@@ -48,9 +48,10 @@ export const FALLBACK_THEME: ThemeConfig = {
   trailLength: 18,
   trailSpeed: 0.18,
   trailOpacity: 0.55,
-  marqueeEnabled: true,
-  marqueeText: "GAD'S PROJECT — Stories, documentaries, photography and sound.",
+  marqueeEnabled: false,
+  marqueeText: "",
   marqueeImage: "",
+  marqueeFont: "",
   marqueeDirection: "left",
   marqueeSpeed: 28,
   marqueeBg: "#050505",
@@ -863,16 +864,19 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
           {showMarquee && (
             <div
               className={cx("marquee", app.theme.marqueeDirection === "right" && "reverse")}
-              style={{ background: app.theme.marqueeBg, color: app.theme.marqueeTextColor, ["--mq-speed" as string]: `${Math.min(90, Math.max(4, 360 / Math.max(6, app.theme.marqueeSpeed)))}s` }}
+              style={{
+                background: app.theme.marqueeBg,
+                color: app.theme.marqueeTextColor,
+                fontFamily: app.theme.marqueeFont || undefined,
+                ["--mq-speed" as string]: `${Math.min(90, Math.max(4, 360 / Math.max(6, app.theme.marqueeSpeed)))}s`,
+              }}
               aria-hidden="true"
             >
               <div className="marquee-track">
-                {[0, 1].map((copy) => (
-                  <span className="marquee-item" key={copy}>
-                    {marqueeImage && <img src={marqueeImage} alt="" loading="lazy" />}
-                    <span>{marqueeText}</span>
-                  </span>
-                ))}
+                <span className="marquee-item">
+                  {marqueeImage && <img src={marqueeImage} alt="" loading="lazy" />}
+                  {marqueeText && <span>{marqueeText}</span>}
+                </span>
               </div>
             </div>
           )}

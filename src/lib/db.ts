@@ -56,6 +56,7 @@ export type ThemeConfig = {
   marqueeEnabled: boolean;
   marqueeText: string;
   marqueeImage: string;
+  marqueeFont: string;
   marqueeDirection: "left" | "right";
   marqueeSpeed: number;
   marqueeBg: string;
@@ -88,9 +89,10 @@ export const DEFAULT_THEME: ThemeConfig = {
   trailLength: 18,
   trailSpeed: 0.18,
   trailOpacity: 0.55,
-  marqueeEnabled: true,
-  marqueeText: "GAD'S PROJECT — Stories, documentaries, photography and sound.",
+  marqueeEnabled: false,
+  marqueeText: "",
   marqueeImage: "",
+  marqueeFont: "",
   marqueeDirection: "left",
   marqueeSpeed: 28,
   marqueeBg: "#050505",
@@ -113,6 +115,12 @@ function text(value: unknown, fallback: string, max = 400): string {
 }
 function font(value: unknown, fallback: string): string {
   return typeof value === "string" && FONT_RE.test(value) && value.length <= 120 ? value : fallback;
+}
+function optionalFont(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  if (trimmed === "") return "";
+  return FONT_RE.test(trimmed) && trimmed.length <= 120 ? trimmed : fallback;
 }
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
@@ -155,6 +163,7 @@ export function normalizeTheme(input: unknown): ThemeConfig {
     marqueeEnabled: bool(raw.marqueeEnabled, d.marqueeEnabled),
     marqueeText: text(raw.marqueeText, d.marqueeText, 240),
     marqueeImage: text(raw.marqueeImage, d.marqueeImage, 800),
+    marqueeFont: optionalFont(raw.marqueeFont, d.marqueeFont),
     marqueeDirection: raw.marqueeDirection === "right" ? "right" : "left",
     marqueeSpeed: num(raw.marqueeSpeed, d.marqueeSpeed, 6, 120),
     marqueeBg: color(raw.marqueeBg, d.marqueeBg),
