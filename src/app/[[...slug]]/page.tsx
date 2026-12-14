@@ -8,7 +8,6 @@ import {
   HomePage,
   HighlightsPage,
   LibraryPage,
-  LivePage,
   NotFound,
   FollowingPage,
   PersonalizePage,
@@ -24,7 +23,6 @@ import {
   AuthPage,
   CommentsAdmin,
   ContentManager,
-  LiveStudioPage,
   RequestsPage,
   SettingsPage,
   StudioHome,
@@ -64,7 +62,7 @@ function RouteView() {
     case "search":
       return <SearchPage />;
     case "live":
-      return <LivePage />;
+      return <NotFound />;
     case "portfolio":
       return second ? <PortfolioSectionPage slug={decodeURIComponent(second)} /> : <PortfolioPage />;
     case "watch":
@@ -92,7 +90,7 @@ function RouteView() {
         case "comments":
           return <CommentsAdmin />;
         case "live":
-          return <LiveStudioPage />;
+          return <NotFound />;
         case "portfolio":
           return <PortfolioEditor />;
         default:

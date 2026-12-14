@@ -186,7 +186,7 @@ export function useApp(): AppValue {
 const DEFAULT_CONFIG: SiteConfig = {
   storage: "local",
   streamingConfigured: false,
-  livekitMissing: ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
+  livekitMissing: [],
   maxUploadMb: 51200,
   site: { name: "GAD'S PORTFOLIO", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
   portfolioPublished: false,
@@ -551,7 +551,6 @@ const NAV = [
   { href: "/videos", label: "Long videos", icon: "video" },
   { href: "/images", label: "Images", icon: "image" },
   { href: "/following", label: "Following", icon: "star" },
-  { href: "/live", label: "Live Streams", icon: "live" },
   { href: "/documentaries", label: "Documentaries", icon: "documentary" },
   { href: "/audio", label: "Audio", icon: "audio" },
   { href: "/portfolio", label: "Portfolio", icon: "portfolio" },
@@ -570,7 +569,6 @@ const OWNER_NAV = [
   { href: "/studio/portfolio", label: "Portfolio Editor", icon: "portfolio" },
   { href: "/studio/requests", label: "Download Requests", icon: "download" },
   { href: "/studio/comments", label: "Comments", icon: "comment" },
-  { href: "/studio/live", label: "Live Studio", icon: "live" },
   { href: "/settings", label: "Settings", icon: "settings" },
   { href: "/admin", label: "Administration", icon: "admin" },
 ];

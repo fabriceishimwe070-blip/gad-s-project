@@ -656,7 +656,6 @@ function StudioDashboard() {
               </div>
               <div className="quick-links">
                 <Link href="/studio/portfolio" className="quick-link"><Icon name="portfolio" size={18} /><span><strong>Portfolio editor</strong><small>Update the public portfolio and publish changes.</small></span></Link>
-                <Link href="/studio/live" className="quick-link"><Icon name="live" size={18} /><span><strong>Live studio</strong><small>Camera, microphone and broadcast controls.</small></span></Link>
                 <Link href="/studio/content" className="quick-link"><Icon name="video" size={18} /><span><strong>Media library</strong><small>Upload, edit and publish productions.</small></span></Link>
               </div>
             </section>
@@ -1732,6 +1731,10 @@ function SettingsInner() {
   const [draft, setDraft] = useState<ThemeConfig>(theme);
   const [site, setSite] = useState(config.site);
   const [profileName, setProfileName] = useState(user?.name || "");
+  const [profileEmail, setProfileEmail] = useState(user?.email || "");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploadingMarquee, setUploadingMarquee] = useState(false);
   const [tab, setTab] = useState<"appearance" | "marquee" | "site" | "account">("appearance");
@@ -1744,6 +1747,11 @@ function SettingsInner() {
   useEffect(() => {
     setSite(config.site);
   }, [config.site]);
+
+  useEffect(() => {
+    setProfileName(user?.name || "");
+    setProfileEmail(user?.email || "");
+  }, [user?.name, user?.email]);
 
   const update = (patch: Partial<ThemeConfig>) => {
     setDraft((current) => {
@@ -1813,11 +1821,33 @@ function SettingsInner() {
   };
 
   const saveProfile = async () => {
+    const nextEmail = profileEmail.trim().toLowerCase();
+    const changingEmail = user?.role === "OWNER" && nextEmail !== user.email;
+    const changingPassword = user?.role === "OWNER" && newPassword.length > 0;
+    if (changingEmail && !currentPassword) {
+      toast("Enter your current password to change the email.", "error");
+      return;
+    }
+    if (changingPassword && newPassword !== confirmPassword) {
+      toast("New passwords do not match.", "error");
+      return;
+    }
+    if (changingPassword && newPassword.length < 10) {
+      toast("Choose a new password with at least 10 characters.", "error");
+      return;
+    }
     setBusy(true);
     try {
-      await api("/api/auth/profile", { method: "PATCH", body: JSON.stringify({ name: profileName }) });
+      const body: Record<string, string> = { name: profileName };
+      if (changingEmail) body.email = nextEmail;
+      if (changingPassword) body.password = newPassword;
+      if (changingEmail || changingPassword) body.currentPassword = currentPassword;
+      await api("/api/auth/profile", { method: "PATCH", body: JSON.stringify(body) });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
       await refresh();
-      toast("Profile updated.", "success");
+      toast(changingEmail || changingPassword ? "Account details updated." : "Profile updated.", "success");
     } catch (caught) {
       toast(caught instanceof Error ? caught.message : "Could not update your profile.", "error");
     } finally {
@@ -1829,7 +1859,7 @@ function SettingsInner() {
   const marqueeImage = draft.marqueeImage.trim();
   const marqueeHasContent = Boolean(marqueeText || marqueeImage);
   const marqueeDuration = `${Math.min(90, Math.max(4, 360 / Math.max(6, draft.marqueeSpeed)))}s`;
-  const saveLabel = busy ? "Saving…" : tab === "marquee" ? "Save marquee" : tab === "site" ? "Save site details" : tab === "account" ? "Save profile" : "Save appearance";
+  const saveLabel = busy ? "Saving…" : tab === "marquee" ? "Save marquee" : tab === "site" ? "Save site details" : tab === "account" ? "Save account" : "Save appearance";
   const saveCurrent = () => {
     if (tab === "marquee") return saveTheme("Marquee saved for every visitor.");
     if (tab === "site") return saveSite();
@@ -2054,8 +2084,21 @@ function SettingsInner() {
           <section className="panel">
             <div className="panel-head"><h2>Your account</h2></div>
             <Field label="Display name" value={profileName} onChange={setProfileName} placeholder="Ishimwe Fabrice" />
-            <p className="muted small">Email: {user?.email}</p>
-            <button type="button" className="btn btn-neon" onClick={saveProfile} disabled={busy}>{busy ? "Saving…" : "Save profile"}</button>
+            {user?.role === "OWNER" ? (
+              <>
+                <Field label="Email address" type="email" value={profileEmail} onChange={setProfileEmail} placeholder="you@example.com" />
+                <p className="muted small">Changing your email or password requires your current password.</p>
+                <Field label="Current password" type="password" value={currentPassword} onChange={setCurrentPassword} placeholder="Required for email/password changes" />
+                <Field label="New password" type="password" value={newPassword} onChange={setNewPassword} placeholder="At least 10 characters" hint="Leave blank to keep your current password." />
+                <Field label="Confirm new password" type="password" value={confirmPassword} onChange={setConfirmPassword} placeholder="Repeat new password" />
+                <button type="button" className="btn btn-neon" onClick={() => void saveProfile()} disabled={busy}>{busy ? "Saving…" : "Save account"}</button>
+              </>
+            ) : (
+              <>
+                <p className="muted small">Email: {user?.email}</p>
+                <button type="button" className="btn btn-neon" onClick={() => void saveProfile()} disabled={busy}>{busy ? "Saving…" : "Save profile"}</button>
+              </>
+            )}
           </section>
 
           <section className="panel">
@@ -2064,7 +2107,6 @@ function SettingsInner() {
               <li><span>PostgreSQL (pooled)</span><span className={cx("pill", "ok")}>Configured</span></li>
               <li><span>PostgreSQL (direct)</span><span className={cx("pill", "ok")}>Used for migrations</span></li>
               <li><span>Session secret</span><span className={cx("pill", "ok")}>Server-side only</span></li>
-              <li><span>Live video (LiveKit)</span><span className={cx("pill", config.streamingConfigured ? "ok" : "warn")} title={config.livekitMissing.join(", ")}>{config.streamingConfigured ? "Configured" : `Missing: ${config.livekitMissing.join(", ")}`}</span></li>
               <li><span>Object storage</span><span className={cx("pill", config.storage === "blob" ? "ok" : "warn")}>{config.storage === "blob" ? "Vercel Blob" : "Local (dev)"}</span></li>
             </ul>
           </section>
@@ -2659,7 +2701,6 @@ function AdminInner() {
                 <li><span>Pooled database</span><span className={cx("pill", overview.system.database ? "ok" : "warn")}>{overview.system.database ? "Set" : "Missing"}</span></li>
                 <li><span>Direct database URL</span><span className={cx("pill", overview.system.unpooled ? "ok" : "warn")}>{overview.system.unpooled ? "Set" : "Missing"}</span></li>
                 <li><span>Session secret</span><span className={cx("pill", overview.system.auth ? "ok" : "warn")}>{overview.system.auth ? "Set" : "Missing"}</span></li>
-                <li><span>Live video (LiveKit)</span><span className={cx("pill", overview.system.streaming ? "ok" : "warn")}>{overview.system.streaming ? "Configured" : "Keys missing"}</span></li>
                 <li><span>Media storage</span><span className={cx("pill", overview.system.storage === "blob" ? "ok" : "warn")}>{overview.system.storage === "blob" ? "Vercel Blob" : "Local (dev)"}</span></li>
               </ul>
             </section>

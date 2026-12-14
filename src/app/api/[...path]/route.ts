@@ -448,6 +448,12 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     fail("Cross-origin request rejected.", 403);
   }
 
+  // Live broadcasting has been retired. Existing records are preserved, but
+  // no live page or API action can create, join or moderate a broadcast.
+  if (route === "live" || route.startsWith("live/")) {
+    fail("Live streaming is no longer available.", 410);
+  }
+
   if ((method === "GET" || method === "HEAD") && path[0] === "media") {
     return serveLocalMedia(request, path.slice(1), method === "HEAD");
   }
@@ -477,8 +483,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       unread,
       config: {
         storage: storageMode(),
-        streamingConfigured: livekitConfig().missing.length === 0,
-        livekitMissing: livekitConfig().missing,
+        streamingConfigured: false,
+        livekitMissing: [],
         maxUploadMb: uploadLimitMb(),
         site: site?.value || { name: "GAD'S PORTFOLIO", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
         portfolioPublished: Boolean((portfolio?.value as Record<string, unknown> | null)?.published),
@@ -635,15 +641,61 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
 
   if (method === "PATCH" && route === "auth/profile") {
     if (!user) fail("Sign in first.", 401);
-    const body = await readJson<{ name?: string; personalizationOptOut?: boolean }>(request);
+    const body = await readJson<{
+      name?: string;
+      personalizationOptOut?: boolean;
+      email?: string;
+      password?: string;
+      currentPassword?: string;
+    }>(request);
     const data: Prisma.UserUpdateInput = {};
     if (typeof body.name === "string") data.name = str(body.name, 80) || null;
     if (typeof body.personalizationOptOut === "boolean") data.personalizationOptOut = body.personalizationOptOut;
+
+    const wantsEmail = body.email !== undefined;
+    const wantsPassword = body.password !== undefined;
+    if (wantsEmail || wantsPassword) {
+      if (user.role !== "OWNER") fail("Only the owner can change account credentials.", 403);
+      if (!rateLimit(`credentials:${user.id}`, 8, 15 * 60_000)) fail("Too many credential changes. Try again later.", 429);
+      const account = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, passwordHash: true },
+      });
+      if (!account) fail("Account not found.", 404);
+      if (typeof body.currentPassword !== "string" || !(await verifyPassword(body.currentPassword, account.passwordHash))) {
+        fail("Your current password is incorrect.", 403);
+      }
+      if (wantsEmail) {
+        const nextEmail = normalizeEmail(body.email);
+        if (!isValidEmail(nextEmail)) fail("Enter a valid email address.");
+        if (nextEmail !== account.email) {
+          const taken = await prisma.user.findUnique({ where: { email: nextEmail }, select: { id: true } });
+          if (taken && taken.id !== account.id) fail("That email is already in use.", 409);
+          data.email = nextEmail;
+        }
+      }
+      if (wantsPassword) {
+        if (typeof body.password !== "string" || body.password.length < 10) fail("Choose a password with at least 10 characters.");
+        data.passwordHash = await hashPassword(body.password);
+      }
+    }
+
     if (body.personalizationOptOut === true) {
       await prisma.viewEvent.deleteMany({ where: { userId: user.id } });
       await prisma.viewerInterest.deleteMany({ where: { userId: user.id } });
     }
-    const updated = await prisma.user.update({ where: { id: user.id }, data });
+
+    let updated;
+    try {
+      updated = await prisma.user.update({ where: { id: user.id }, data });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        fail("That email is already in use.", 409);
+      }
+      throw error;
+    }
+    if (data.email) await logActivity("owner.email_changed", `Email updated from ${user.email}`, user);
+    if (data.passwordHash) await logActivity("owner.password_changed", "Owner password updated", user);
     return json({ user: safeUser(updated as SessionUser) });
   }
 
@@ -1560,7 +1612,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         database: Boolean(process.env.DATABASE_URL),
         unpooled: Boolean(process.env.DATABASE_URL_UNPOOLED),
         storage: storageMode(),
-        streaming: livekitConfig().missing.length === 0,
+        streaming: false,
         auth: Boolean(process.env.AUTH_SECRET),
       },
     });

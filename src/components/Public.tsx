@@ -400,7 +400,6 @@ export function HomePage() {
         <Link href="/videos" className="chip">Long videos</Link>
         <Link href="/images" className="chip">Images</Link>
         <Link href="/following" className="chip">Following</Link>
-        <Link href="/live" className="chip"><span className="live-dot on" /> Live</Link>
         <Link href="/images?collection=Fashion" className="chip">Fashion</Link>
         <Link href="/images?collection=Commercial" className="chip">Commercial</Link>
         <Link href="/images?collection=Sports" className="chip">Sports</Link>

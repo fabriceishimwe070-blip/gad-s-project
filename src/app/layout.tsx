@@ -17,7 +17,7 @@ export const metadata: Metadata = {
     template: "%s · GAD'S PORTFOLIO",
   },
   description:
-    "GAD'S PORTFOLIO is the creative media and professional portfolio platform of Ishimwe Fabrice: films, documentaries, highlights, photography, audio, livestreams and a professional portfolio.",
+    "GAD'S PORTFOLIO is the creative media and professional portfolio platform of Ishimwe Fabrice: films, documentaries, highlights, photography, audio and a professional portfolio.",
   applicationName: "GAD'S PORTFOLIO",
   authors: [{ name: "Ishimwe Fabrice" }],
   creator: "Ishimwe Fabrice",
