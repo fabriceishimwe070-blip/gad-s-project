@@ -60,6 +60,132 @@ function paragraphs(value: unknown): string[] {
   if (typeof value === "string") return value.split(/\n\s*\n/).map((item) => item.trim()).filter(Boolean);
   return [];
 }
+function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+const KIND_LABELS: Record<string, string> = {
+  hero: "Overview",
+  about: "About",
+  skills: "Skills",
+  education: "Education",
+  experience: "Experience",
+  achievements: "Achievements",
+  certificates: "Certificates",
+  projects: "Projects",
+  gallery: "Gallery",
+  services: "Services",
+  audio: "Audio",
+  contact: "Contact",
+  custom: "More",
+};
+
+const KIND_ICONS: Record<string, string> = {
+  hero: "portfolio",
+  about: "user",
+  skills: "star",
+  education: "library",
+  experience: "portfolio",
+  achievements: "star",
+  certificates: "star",
+  projects: "video",
+  gallery: "image",
+  services: "star",
+  audio: "audio",
+  contact: "comment",
+  custom: "folder",
+};
+
+function kindLabel(kind: string): string {
+  return KIND_LABELS[kind] || "Portfolio";
+}
+
+function sectionSlug(section: PortfolioSectionData, sections: PortfolioSectionData[]): string {
+  const base = section.kind === "custom" ? `custom-${section.id}` : section.kind || `section-${section.id}`;
+  const sameKind = sections.filter((item) =>
+    (item.kind === "custom" ? `custom-${item.id}` : item.kind || `section-${item.id}`) === base
+  ).length;
+  // Keep URLs readable unless two sections share a type, in which case the
+  // database id keeps every link unambiguous and refreshable.
+  return sameKind > 1 ? `${base}-${section.id}` : base;
+}
+
+function sectionHref(section: PortfolioSectionData, sections: PortfolioSectionData[]): string {
+  return `/portfolio/${encodeURIComponent(sectionSlug(section, sections))}`;
+}
+
+function sectionSummary(section: PortfolioSectionData, byId: Map<string, Item>): string {
+  const content = contentOf(section);
+  switch (section.kind) {
+    case "hero":
+      return text(content.intro).slice(0, 180);
+    case "about":
+      return paragraphs(content.paragraphs).join(" ").slice(0, 180);
+    case "skills": {
+      const groups = list(content.groups);
+      const total = groups.reduce((sum, group) => sum + list(group.items).length, 0);
+      return total ? `${plural(total, "skill")} across ${plural(groups.length, "group")}` : "";
+    }
+    case "education":
+    case "experience": {
+      const entries = list(content.entries);
+      if (!entries.length) return "";
+      const first = entries[0];
+      const org = text(first.organization) || text(first.position) || text(first.qualification);
+      return `${plural(entries.length, "entry", "entries")}${org ? ` · ${org}` : ""}`;
+    }
+    case "achievements":
+    case "certificates": {
+      const entries = list(content.entries);
+      return entries.length ? plural(entries.length, section.kind === "certificates" ? "certificate" : "award") : "";
+    }
+    case "projects": {
+      const items = list<string>(content.productionIds)
+        .map((id) => byId.get(id))
+        .filter((item): item is Item => Boolean(item));
+      return items.length ? `${plural(items.length, "production")} · ${items.slice(0, 2).map((item) => item.title).join(", ")}` : "";
+    }
+    case "gallery": {
+      const images = list(content.images).filter((item) => text(item.url).trim());
+      return images.length ? plural(images.length, "photograph") : "";
+    }
+    case "services": {
+      const items = list(content.items);
+      return items.length ? plural(items.length, "service") : "";
+    }
+    case "audio": {
+      const tracks = list<string>(content.productionIds)
+        .map((id) => byId.get(id))
+        .filter((item): item is Item => Boolean(item) && item!.type === "AUDIO");
+      return tracks.length ? plural(tracks.length, "track") : "";
+    }
+    case "contact":
+      return [text(content.email), text(content.phone)].filter(Boolean).join(" · ");
+    default:
+      return paragraphs(content.paragraphs).join(" ").slice(0, 180);
+  }
+}
+
+function sectionImage(section: PortfolioSectionData, byId: Map<string, Item>): string {
+  const content = contentOf(section);
+  if (section.kind === "hero") return text(content.background) || text(content.photo);
+  if (section.kind === "about") return text(content.image);
+  if (section.kind === "gallery") {
+    const first = list(content.images).find((item) => text(item.url).trim());
+    return first ? text(first.url) : "";
+  }
+  if (section.kind === "achievements" || section.kind === "certificates") {
+    const first = list(content.entries).find((entry) => text(entry.image).trim());
+    return first ? text(first.image) : "";
+  }
+  if (section.kind === "projects" || section.kind === "audio") {
+    const first = list<string>(content.productionIds)
+      .map((id) => byId.get(id))
+      .find((item) => item && (item.thumbnailUrl || item.mediaUrl));
+    return first ? first.thumbnailUrl || first.mediaUrl || "" : "";
+  }
+  return "";
+}
 
 const SHAPES = [
   ["circle", "Circle"],
@@ -101,16 +227,18 @@ export function Photo({
   );
 }
 
-function SectionShell({ section, owner, children }: { section: PortfolioSectionData; owner: boolean; children: React.ReactNode }) {
+function SectionShell({ section, owner, children, flat = false }: { section: PortfolioSectionData; owner: boolean; children: React.ReactNode; flat?: boolean }) {
   return (
-    <section className={`portfolio-section section-${section.kind}`} id={`section-${section.id}`} data-kind={section.kind}>
+    <section className={cx(`portfolio-section section-${section.kind}`, flat && "is-flat")} id={`section-${section.id}`} data-kind={section.kind}>
       <div className="portfolio-section-inner">
-        <header className="portfolio-section-head">
-          <span className="section-index">{String(section.order + 1).padStart(2, "0")}</span>
-          <h2>{section.title}</h2>
-          <span className="section-line" />
-          {owner && <Link href="/studio/portfolio" className="edit-chip"><Icon name="edit" size={14} /> Edit</Link>}
-        </header>
+        {!flat && (
+          <header className="portfolio-section-head">
+            <span className="section-index">{String(section.order + 1).padStart(2, "0")}</span>
+            <h2>{section.title}</h2>
+            <span className="section-line" />
+            {owner && <Link href="/studio/portfolio" className="edit-chip"><Icon name="edit" size={14} /> Edit</Link>}
+          </header>
+        )}
         {children}
       </div>
     </section>
@@ -130,13 +258,10 @@ function EmptySection({ owner, label }: { owner: boolean; label: string }) {
 /* Public portfolio                                                           */
 /* -------------------------------------------------------------------------- */
 
-export function PortfolioPage() {
-  const { user, music } = useApp();
+function usePortfolioData() {
   const [data, setData] = useState<PortfolioData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [publishing, setPublishing] = useState(false);
-  const owner = user?.role === "OWNER";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -154,11 +279,144 @@ export function PortfolioPage() {
     void load();
   }, [load]);
 
+  return { data, loading, error, setError, load };
+}
+
+function PortfolioDraftBanner({ onPublished, setError }: { onPublished: () => Promise<void>; setError: (message: string) => void }) {
+  const [publishing, setPublishing] = useState(false);
+  return (
+    <div className="draft-banner">
+      <span><Icon name="eye" size={16} /> Draft preview — visitors cannot see this portfolio until you publish it.</span>
+      <div>
+        <Link href="/studio/portfolio" className="btn btn-neon">Open editor</Link>
+        <button
+          type="button"
+          className="btn"
+          disabled={publishing}
+          onClick={async () => {
+            if (publishing) return;
+            setPublishing(true);
+            try {
+              await api("/api/portfolio/publish", { method: "POST" });
+              await onPublished();
+            } catch (caught) {
+              setError(caught instanceof Error ? caught.message : "Could not publish the portfolio.");
+            } finally {
+              setPublishing(false);
+            }
+          }}
+        >
+          {publishing ? "Publishing…" : "Publish now"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PortfolioMusicBar({ audioItems }: { audioItems: Item[] }) {
+  const { music } = useApp();
+  const defaultTrack = audioItems.find((item) => item.isDefaultTrack);
+  return (
+    <div className="portfolio-music-bar">
+      <div>
+        <Icon name="music" />
+        <span>Listen while you explore</span>
+      </div>
+      <div className="portfolio-music-actions">
+        {defaultTrack && (
+          <button type="button" className="btn btn-neon" onClick={() => music.playFromQueue(audioItems, defaultTrack)}>
+            <Icon name="play" size={16} /> Play default soundtrack
+          </button>
+        )}
+        <button type="button" className="btn" onClick={music.openLibrary}><Icon name="folder" size={16} /> Music library</button>
+      </div>
+    </div>
+  );
+}
+
+function PortfolioNav({ sections, currentId }: { sections: PortfolioSectionData[]; currentId?: string }) {
+  return (
+    <nav className="portfolio-nav portfolio-page-nav" aria-label="Portfolio sections">
+      <Link href="/portfolio" aria-current={currentId ? undefined : "page"}>Overview</Link>
+      {sections.map((section) => (
+        <Link
+          key={section.id}
+          href={sectionHref(section, sections)}
+          aria-current={section.id === currentId ? "page" : undefined}
+        >
+          {section.title}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function PortfolioHubCard({
+  href,
+  title,
+  kicker,
+  summary,
+  image,
+  icon,
+  current = false,
+  overview = false,
+}: {
+  href: string;
+  title: string;
+  kicker: string;
+  summary: string;
+  image: string;
+  icon: string;
+  current?: boolean;
+  overview?: boolean;
+}) {
+  return (
+    <Link
+      href={href}
+      className={cx("portfolio-hub-card", current && "is-current", overview && "is-overview")}
+      aria-current={current ? "page" : undefined}
+    >
+      <div className="portfolio-hub-media">
+        {image
+          ? <img src={image} alt="" loading="lazy" decoding="async" />
+          : <span className="portfolio-hub-glyph"><Icon name={icon} size={30} /></span>}
+      </div>
+      <div className="portfolio-hub-body">
+        <span className="portfolio-hub-kicker">{kicker}</span>
+        <h3>{title}</h3>
+        {summary && <p>{summary}</p>}
+        <span className="portfolio-hub-meta">{current ? "You are here" : "Open section"} <Icon name="chevron" size={14} /></span>
+      </div>
+    </Link>
+  );
+}
+
+function PortfolioSignoff() {
+  return (
+    <div className="portfolio-signoff">
+      <span className="hero-letter small">G</span>
+      <p>GAD&apos;S PROJECT</p>
+      <small>Made by Programmer Ishimwe Fabrice</small>
+    </div>
+  );
+}
+
+function PortfolioGuards({
+  loading,
+  error,
+  load,
+  owner,
+  published,
+}: {
+  loading: boolean;
+  error: string;
+  load: () => Promise<void>;
+  owner: boolean;
+  published: boolean;
+}) {
   if (loading) return <div className="page"><Loading label="Opening the portfolio…" /></div>;
   if (error) return <div className="page"><ErrorState message={error} retry={load} /></div>;
-  if (!data) return null;
-
-  if (!data.published && !owner) {
+  if (!published && !owner) {
     return (
       <div className="page">
         <div className="portfolio-coming">
@@ -169,11 +427,26 @@ export function PortfolioPage() {
       </div>
     );
   }
+  return null;
+}
+
+export function PortfolioPage() {
+  const { user } = useApp();
+  const { data, loading, error, setError, load } = usePortfolioData();
+  const owner = user?.role === "OWNER";
+
+  const guard = <PortfolioGuards loading={loading} error={error} load={load} owner={owner} published={Boolean(data?.published)} />;
+  if (loading || error || !data || (!data.published && !owner)) return guard;
 
   const visible = data.sections.filter((section) => owner || (section.published && section.visible));
   const hero = visible.find((section) => section.kind === "hero");
+  const sections = visible.filter((section) => section.kind !== "hero");
   const audioItems = data.productions.filter((item) => item.type === "AUDIO");
   const byId = new Map(data.productions.map((item) => [item.id, item]));
+  const contact = sections.find((section) => section.kind === "contact");
+  const heroContent = hero ? contentOf(hero) : {};
+  const overviewTitle = text(heroContent.name, "Ishimwe Fabrice");
+  const overviewSummary = text(heroContent.intro).slice(0, 180) || "The introduction, featured work and every portfolio chapter in one place.";
 
   return (
     <div className="portfolio">
@@ -185,35 +458,11 @@ export function PortfolioPage() {
         </defs>
       </svg>
 
-      {owner && !data.published && (
-        <div className="draft-banner">
-          <span><Icon name="eye" size={16} /> Draft preview — visitors cannot see this portfolio until you publish it.</span>
-          <div>
-            <Link href="/studio/portfolio" className="btn btn-neon">Open editor</Link>
-            <button
-              type="button"
-              className="btn"
-              disabled={publishing}
-              onClick={async () => {
-                if (publishing) return;
-                setPublishing(true);
-                try {
-                  await api("/api/portfolio/publish", { method: "POST" });
-                  await load();
-                } catch (caught) {
-                  setError(caught instanceof Error ? caught.message : "Could not publish the portfolio.");
-                } finally {
-                  setPublishing(false);
-                }
-              }}
-            >
-              {publishing ? "Publishing…" : "Publish now"}
-            </button>
-          </div>
-        </div>
-      )}
+      {owner && !data.published && <PortfolioDraftBanner onPublished={load} setError={setError} />}
 
-      {hero ? <PortfolioHero section={hero} owner={owner} /> : (
+      {hero ? (
+        <PortfolioHero section={hero} owner={owner} contactHref={contact ? sectionHref(contact, sections) : undefined} />
+      ) : (
         <section className="portfolio-hero">
           <div className="portfolio-hero-copy">
             <span className="eyebrow">Professional portfolio</span>
@@ -224,52 +473,128 @@ export function PortfolioPage() {
         </section>
       )}
 
-      <div className="portfolio-music-bar">
-        <div>
-          <Icon name="music" />
-          <span>Listen while you explore</span>
-        </div>
-        <div className="portfolio-music-actions">
-          {audioItems.find((item) => item.isDefaultTrack) && (
-            <button type="button" className="btn btn-neon" onClick={() => { const track = audioItems.find((item) => item.isDefaultTrack)!; music.playFromQueue(audioItems, track); }}>
-              <Icon name="play" size={16} /> Play default soundtrack
-            </button>
-          )}
-          <button type="button" className="btn" onClick={music.openLibrary}><Icon name="folder" size={16} /> Music library</button>
-        </div>
-      </div>
+      <PortfolioMusicBar audioItems={audioItems} />
 
-      {visible.filter((section) => section.kind !== "hero").length > 1 && (
-        <nav className="portfolio-nav" aria-label="Portfolio sections">
-          {visible.filter((section) => section.kind !== "hero").map((section) => (
-            <a key={section.id} href={`#section-${section.id}`}>{section.title}</a>
+      <section className="portfolio-hub" aria-labelledby="portfolio-hub-title">
+        <div className="portfolio-hub-head">
+          <span className="eyebrow">Explore the portfolio</span>
+          <h2 id="portfolio-hub-title">Every chapter has its own page</h2>
+          <p>Choose a section to read the full story, browse the gallery, watch selected work, or get in touch.</p>
+        </div>
+        <div className="portfolio-hub-grid">
+          <PortfolioHubCard
+            href="/portfolio"
+            title={overviewTitle}
+            kicker="Start here"
+            summary={overviewSummary}
+            image={hero ? sectionImage(hero, byId) : ""}
+            icon="portfolio"
+            current
+            overview
+          />
+          {sections.map((section) => (
+            <PortfolioHubCard
+              key={section.id}
+              href={sectionHref(section, sections)}
+              title={section.title || kindLabel(section.kind)}
+              kicker={kindLabel(section.kind)}
+              summary={sectionSummary(section, byId)}
+              image={sectionImage(section, byId)}
+              icon={KIND_ICONS[section.kind] || "folder"}
+            />
           ))}
-        </nav>
-      )}
+        </div>
+        {!sections.length && (
+          <div className="portfolio-empty">
+            <p>{owner ? "Add portfolio sections in the editor to build the navigation." : "The owner is preparing the portfolio chapters."}</p>
+            {owner && <Link href="/studio/portfolio" className="btn btn-neon">Open editor</Link>}
+          </div>
+        )}
+      </section>
 
-      {visible.filter((section) => section.kind !== "hero").map((section) => (
+      <PortfolioSignoff />
+    </div>
+  );
+}
+
+export function PortfolioSectionPage({ slug }: { slug: string }) {
+  const { user } = useApp();
+  const { data, loading, error, setError, load } = usePortfolioData();
+  const owner = user?.role === "OWNER";
+
+  if (loading || error || !data || (!data.published && !owner)) {
+    return <PortfolioGuards loading={loading} error={error} load={load} owner={owner} published={Boolean(data?.published)} />;
+  }
+
+  const visible = data.sections.filter((section) => owner || (section.published && section.visible));
+  const sections = visible.filter((section) => section.kind !== "hero");
+  const section = sections.find((item) => sectionSlug(item, sections) === slug || item.id === slug);
+
+  if (!section) {
+    return (
+      <div className="page">
+        <EmptyState
+          title="Portfolio section not found"
+          body="This portfolio page does not exist or is no longer published."
+          action={<Link href="/portfolio" className="btn btn-neon">Back to portfolio</Link>}
+        />
+      </div>
+    );
+  }
+
+  const audioItems = data.productions.filter((item) => item.type === "AUDIO");
+  const byId = new Map(data.productions.map((item) => [item.id, item]));
+  const index = visible.indexOf(section);
+  const position = sections.indexOf(section);
+  const previous = sections.length > 1 ? sections[(position - 1 + sections.length) % sections.length] : null;
+  const next = sections.length > 1 ? sections[(position + 1) % sections.length] : null;
+
+  return (
+    <div className="portfolio portfolio-subpage">
+      <svg width="0" height="0" className="svg-defs" aria-hidden="true">
+        <defs>
+          <clipPath id="gad-heart-shape" clipPathUnits="objectBoundingBox">
+            <path d="M0.5,0.96 C0.18,0.72 0,0.48 0.04,0.27 C0.1,0.03 0.34,0 0.5,0.2 C0.66,0 0.9,0.03 0.96,0.27 C1,0.48 0.82,0.72 0.5,0.96 Z" />
+          </clipPath>
+        </defs>
+      </svg>
+
+      {owner && !data.published && <PortfolioDraftBanner onPublished={load} setError={setError} />}
+
+      <PortfolioNav sections={sections} currentId={section.id} />
+
+      <header className="portfolio-page-head">
+        <Link href="/portfolio" className="portfolio-back-link"><Icon name="prev" size={13} /> All portfolio sections</Link>
+        <span className="eyebrow">{kindLabel(section.kind)} · {String(index + 1).padStart(2, "0")}</span>
+        <h1>{section.title || kindLabel(section.kind)}</h1>
+        {owner && <Link href="/studio/portfolio" className="edit-chip"><Icon name="edit" size={14} /> Edit this section</Link>}
+      </header>
+
+      <div className="portfolio-page-body">
         <PortfolioSectionView
-          key={section.id}
           section={section}
           owner={owner}
           productions={data.productions}
           byId={byId}
           audioItems={audioItems}
+          flat
         />
-      ))}
-
-      {visible.length === 0 && <div className="page"><EmptyState title="The portfolio is empty" body={owner ? "Add sections in the portfolio editor." : "The owner is preparing the portfolio."} action={owner ? <Link href="/studio/portfolio" className="btn btn-neon">Open editor</Link> : undefined} /></div>}
-
-      <div className="portfolio-signoff">
-        <span className="hero-letter small">G</span>
-        <p>GAD&apos;S PROJECT</p>
-        <small>Made by Programmer Ishimwe Fabrice</small>
       </div>
+
+      <nav className="portfolio-pager" aria-label="Portfolio pagination">
+        <Link href="/portfolio" className="btn"><Icon name="portfolio" size={15} /> Portfolio home</Link>
+        <div className="portfolio-pager-links">
+          {previous && <Link href={sectionHref(previous, sections)} className="btn"><Icon name="prev" size={13} /> {previous.title}</Link>}
+          {next && <Link href={sectionHref(next, sections)} className="btn">{next.title} <Icon name="chevron" size={13} /></Link>}
+        </div>
+      </nav>
+
+      <PortfolioSignoff />
     </div>
   );
 }
 
-function PortfolioHero({ section, owner }: { section: PortfolioSectionData; owner: boolean }) {
+function PortfolioHero({ section, owner, contactHref }: { section: PortfolioSectionData; owner: boolean; contactHref?: string }) {
   const content = contentOf(section);
   const name = text(content.name, "Ishimwe Fabrice");
   const title = text(content.title, "Filmmaker · Photographer · Creative Technologist");
@@ -286,8 +611,12 @@ function PortfolioHero({ section, owner }: { section: PortfolioSectionData; owne
         <p className="hero-title">{title}</p>
         {intro && <p className="portfolio-intro">{intro}</p>}
         <div className="hero-actions">
-          <a href="#contact" className="btn btn-neon"><Icon name="comment" size={16} /> Get in touch</a>
-          {email && <a href={`mailto:${email}`} className="btn"><Icon name="user" size={16} /> Email</a>}
+          {contactHref ? (
+            <Link href={contactHref} className="btn btn-neon"><Icon name="comment" size={16} /> Get in touch</Link>
+          ) : email ? (
+            <a href={`mailto:${email}`} className="btn btn-neon"><Icon name="comment" size={16} /> Get in touch</a>
+          ) : null}
+          {email && contactHref && <a href={`mailto:${email}`} className="btn"><Icon name="user" size={16} /> Email</a>}
           {owner && <Link href="/studio/portfolio" className="btn"><Icon name="edit" size={16} /> Edit hero</Link>}
         </div>
         <div className="portfolio-socials">
@@ -317,12 +646,14 @@ function PortfolioSectionView({
   productions,
   byId,
   audioItems,
+  flat = false,
 }: {
   section: PortfolioSectionData;
   owner: boolean;
   productions: Item[];
   byId: Map<string, Item>;
   audioItems: Item[];
+  flat?: boolean;
 }) {
   const content = contentOf(section);
   const heading = text(content.heading, section.title);
@@ -330,7 +661,7 @@ function PortfolioSectionView({
   if (section.kind === "about") {
     const items = paragraphs(content.paragraphs);
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         <div className="portfolio-about">
           <div>
             {items.length ? items.map((paragraph, index) => <p key={index}>{paragraph}</p>) : <EmptySection owner={owner} label="biography" />}
@@ -344,7 +675,7 @@ function PortfolioSectionView({
   if (section.kind === "skills") {
     const groups = list(content.groups);
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         <h3 className="sr-only">{heading}</h3>
         {groups.length === 0 && <EmptySection owner={owner} label="skills" />}
         <div className="skill-groups">
@@ -375,7 +706,7 @@ function PortfolioSectionView({
   if (section.kind === "education" || section.kind === "experience") {
     const entries = list(content.entries);
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         {entries.length === 0 && <EmptySection owner={owner} label={section.kind} />}
         <div className="timeline">
           {entries.map((entry, index) => (
@@ -397,7 +728,7 @@ function PortfolioSectionView({
   if (section.kind === "achievements") {
     const entries = list(content.entries);
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         {entries.length === 0 && <EmptySection owner={owner} label="achievements" />}
         <div className="card-grid three">
           {entries.map((entry, index) => (
@@ -416,7 +747,7 @@ function PortfolioSectionView({
   if (section.kind === "certificates") {
     const entries = list(content.entries);
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         {entries.length === 0 && <EmptySection owner={owner} label="certificates" />}
         <div className="card-grid three">
           {entries.map((entry, index) => (
@@ -431,7 +762,7 @@ function PortfolioSectionView({
     const ids = list<string>(content.productionIds);
     const selected = ids.map((id) => byId.get(id)).filter((item): item is Item => Boolean(item));
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         {selected.length === 0 && <EmptySection owner={owner} label="projects" />}
         <div className="feed-grid">{selected.map((item) => <ProductionCard key={item.id} production={item} />)}</div>
       </SectionShell>
@@ -441,7 +772,7 @@ function PortfolioSectionView({
   if (section.kind === "gallery") {
     const images = list(content.images);
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         {images.length === 0 && <EmptySection owner={owner} label="photographs" />}
         <PortfolioGallery images={images} />
       </SectionShell>
@@ -451,7 +782,7 @@ function PortfolioSectionView({
   if (section.kind === "services") {
     const items = list(content.items);
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         {items.length === 0 && <EmptySection owner={owner} label="services" />}
         <div className="card-grid three">
           {items.map((item, index) => (
@@ -467,12 +798,12 @@ function PortfolioSectionView({
   }
 
   if (section.kind === "audio") {
-    return <AudioSection section={section} owner={owner} byId={byId} audioItems={audioItems} content={content} />;
+    return <AudioSection section={section} owner={owner} byId={byId} audioItems={audioItems} content={content} flat={flat} />;
   }
 
   if (section.kind === "contact") {
     return (
-      <SectionShell section={section} owner={owner}>
+      <SectionShell section={section} owner={owner} flat={flat}>
         <ContactSection content={content} />
       </SectionShell>
     );
@@ -493,18 +824,20 @@ function AudioSection({
   content,
   byId,
   audioItems,
+  flat = false,
 }: {
   section: PortfolioSectionData;
   owner: boolean;
   content: Content;
   byId: Map<string, Item>;
   audioItems: Item[];
+  flat?: boolean;
 }) {
   const { music } = useApp();
   const ids = list<string>(content.productionIds);
   const tracks = ids.map((id) => byId.get(id)).filter((item): item is Item => Boolean(item) && item!.type === "AUDIO");
   return (
-    <SectionShell section={section} owner={owner}>
+    <SectionShell section={section} owner={owner} flat={flat}>
       {tracks.length === 0 && <EmptySection owner={owner} label="audio showcase" />}
       <div className="portfolio-audio">
         {tracks.map((track) => (

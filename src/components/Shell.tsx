@@ -653,7 +653,10 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
 
   const isOwner = app.user?.role === "OWNER";
   const immersive = pathname === "/shorts" || pathname === "/highlights";
-  const showMarquee = app.theme.marqueeEnabled && pathname !== "/" && !["/highlights", "/shorts", "/portfolio"].includes(pathname) && !pathname.startsWith("/watch/") && !pathname.startsWith("/studio") && pathname !== "/login" && pathname !== "/settings" && pathname !== "/admin";
+  const marqueeText = app.theme.marqueeText.replace(/\s+/g, " ").trim();
+  const marqueeImage = app.theme.marqueeImage.trim();
+  const marqueeReady = Boolean(marqueeText || marqueeImage);
+  const showMarquee = app.theme.marqueeEnabled && marqueeReady && pathname !== "/" && !immersive && !pathname.startsWith("/watch/") && !pathname.startsWith("/studio") && pathname !== "/login" && pathname !== "/settings" && pathname !== "/admin";
 
   useEffect(() => {
     const key = `gad-scroll:${pathname}`;
@@ -860,14 +863,14 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
           {showMarquee && (
             <div
               className={cx("marquee", app.theme.marqueeDirection === "right" && "reverse")}
-              style={{ background: app.theme.marqueeBg, color: app.theme.marqueeTextColor, ["--mq-speed" as string]: `${Math.max(6, 90 / app.theme.marqueeSpeed)}s` }}
+              style={{ background: app.theme.marqueeBg, color: app.theme.marqueeTextColor, ["--mq-speed" as string]: `${Math.min(90, Math.max(4, 360 / Math.max(6, app.theme.marqueeSpeed)))}s` }}
               aria-hidden="true"
             >
               <div className="marquee-track">
                 {[0, 1].map((copy) => (
                   <span className="marquee-item" key={copy}>
-                    {app.theme.marqueeImage && <img src={app.theme.marqueeImage} alt="" loading="lazy" />}
-                    <span>{app.theme.marqueeText}</span>
+                    {marqueeImage && <img src={marqueeImage} alt="" loading="lazy" />}
+                    <span>{marqueeText}</span>
                   </span>
                 ))}
               </div>

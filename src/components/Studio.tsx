@@ -1728,16 +1728,18 @@ export function SettingsPage() {
 
 function SettingsInner() {
   const { user, theme, setTheme, applyPreview, refresh, config, toast } = useApp();
+  const router = useRouter();
   const [draft, setDraft] = useState<ThemeConfig>(theme);
   const [site, setSite] = useState(config.site);
   const [profileName, setProfileName] = useState(user?.name || "");
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"appearance" | "motion" | "site" | "account">("appearance");
+  const [uploadingMarquee, setUploadingMarquee] = useState(false);
+  const [tab, setTab] = useState<"appearance" | "marquee" | "site" | "account">("appearance");
+  const marqueeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setDraft(theme);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [theme.bg, theme.accent, theme.mode]);
+  }, [theme]);
 
   useEffect(() => {
     setSite(config.site);
@@ -1762,18 +1764,39 @@ function SettingsInner() {
     }
   };
 
-  const saveTheme = async () => {
+  const saveTheme = async (message = "Appearance saved for every visitor.") => {
     setBusy(true);
     try {
       const data = await api<{ theme: ThemeConfig }>("/api/theme", { method: "PUT", body: JSON.stringify({ theme: draft }) });
       setDraft(data.theme);
       setTheme(data.theme);
-      toast("Appearance saved for every visitor.", "success");
+      toast(message, "success");
     } catch (caught) {
-      toast(caught instanceof Error ? caught.message : "Could not save the appearance.", "error");
+      toast(caught instanceof Error ? caught.message : "Could not save the settings.", "error");
     } finally {
       setBusy(false);
     }
+  };
+
+  const uploadMarqueeImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setUploadingMarquee(true);
+    try {
+      const result = await uploadFile(file, "image", config.storage);
+      update({ marqueeImage: result.url });
+      toast("Image uploaded. Save the marquee to publish it.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not upload the marquee image.", "error");
+    } finally {
+      setUploadingMarquee(false);
+    }
+  };
+
+  const previewMarquee = () => {
+    applyPreview(draft);
+    router.push("/images");
   };
 
   const saveSite = async () => {
@@ -1802,15 +1825,29 @@ function SettingsInner() {
     }
   };
 
+  const marqueeText = draft.marqueeText.replace(/\s+/g, " ").trim();
+  const marqueeImage = draft.marqueeImage.trim();
+  const marqueeHasContent = Boolean(marqueeText || marqueeImage);
+  const marqueeDuration = `${Math.min(90, Math.max(4, 360 / Math.max(6, draft.marqueeSpeed)))}s`;
+  const saveLabel = busy ? "Saving…" : tab === "marquee" ? "Save marquee" : tab === "site" ? "Save site details" : tab === "account" ? "Save profile" : "Save appearance";
+  const saveCurrent = () => {
+    if (tab === "marquee") return saveTheme("Marquee saved for every visitor.");
+    if (tab === "site") return saveSite();
+    if (tab === "account") return saveProfile();
+    return saveTheme();
+  };
+
   return (
     <div className="page studio-page">
-      <PageHead eyebrow="Owner settings" title="Settings" subtitle="Shape the appearance, motion, site identity and your account.">
-        <button type="button" className="btn" onClick={reloadSaved}><Icon name="eye" size={16} /> Revert preview</button>
-        <button type="button" className="btn btn-neon" onClick={saveTheme} disabled={busy}>{busy ? "Saving…" : "Save appearance"}</button>
+      <PageHead eyebrow="Owner settings" title="Settings" subtitle="Shape the appearance, marquee, site identity and your account.">
+        {(tab === "appearance" || tab === "marquee") && (
+          <button type="button" className="btn" onClick={reloadSaved}><Icon name="eye" size={16} /> Revert preview</button>
+        )}
+        <button type="button" className="btn btn-neon" onClick={() => void saveCurrent()} disabled={busy}>{saveLabel}</button>
       </PageHead>
 
       <div className="settings-tabs">
-        {([["appearance", "Appearance"], ["site", "Site & portfolio"], ["account", "Account & system"]] as const).map(([value, label]) => (
+        {([["appearance", "Appearance"], ["marquee", "Marquee"], ["site", "Site & portfolio"], ["account", "Account & system"]] as const).map(([value, label]) => (
           <button key={value} type="button" className={cx(tab === value && "active")} onClick={() => setTab(value)}>{label}</button>
         ))}
       </div>
@@ -1836,6 +1873,121 @@ function SettingsInner() {
                 <button type="button" className="btn">Secondary</button>
               </div>
               <div className="preview-chips"><span>Documentaries</span><span>Photography</span><span>Audio</span></div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {tab === "marquee" && (
+        <div className="settings-grid">
+          <section className="panel">
+            <div className="panel-head">
+              <h2>Marquee bar</h2>
+              <span className={cx("pill", draft.marqueeEnabled && marqueeHasContent ? "ok" : "warn")}>
+                {draft.marqueeEnabled ? (marqueeHasContent ? "Active" : "Needs content") : "Hidden"}
+              </span>
+            </div>
+            <Toggle
+              label="Show the marquee on public pages"
+              checked={draft.marqueeEnabled}
+              onChange={(checked) => update({ marqueeEnabled: checked })}
+              hint="Turn this off to remove the bar from the whole site."
+            />
+            <label className="field">
+              <span>Marquee message</span>
+              <textarea
+                rows={4}
+                maxLength={240}
+                value={draft.marqueeText}
+                onChange={(event) => update({ marqueeText: event.target.value })}
+                placeholder="GAD'S PROJECT - Stories, documentaries, photography and sound."
+              />
+              <small className="field-hint">{draft.marqueeText.length}/240 characters. Leave the message empty to show only the image.</small>
+            </label>
+            <div className="settings-inline">
+              <label className="field">
+                <span>Direction</span>
+                <select
+                  value={draft.marqueeDirection}
+                  onChange={(event) => update({ marqueeDirection: event.target.value === "right" ? "right" : "left" })}
+                >
+                  <option value="left">Right to left</option>
+                  <option value="right">Left to right</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Speed · {draft.marqueeSpeed}</span>
+                <input
+                  type="range"
+                  min={6}
+                  max={120}
+                  step={1}
+                  value={draft.marqueeSpeed}
+                  onChange={(event) => update({ marqueeSpeed: Number(event.target.value) || 28 })}
+                />
+                <small className="field-hint">Low is slower, high is faster.</small>
+              </label>
+            </div>
+            <div className="color-grid">
+              <ColorField label="Bar background" value={draft.marqueeBg} onChange={(value) => update({ marqueeBg: value })} />
+              <ColorField label="Text colour" value={draft.marqueeTextColor} onChange={(value) => update({ marqueeTextColor: value })} />
+            </div>
+            <Field
+              label="Image URL (optional)"
+              value={draft.marqueeImage}
+              onChange={(value) => update({ marqueeImage: value })}
+              placeholder="https://…"
+              hint="A small logo or mark appears before the message."
+            />
+            <div className="button-row">
+              <button type="button" className="btn small" onClick={() => marqueeInputRef.current?.click()} disabled={uploadingMarquee}>
+                <Icon name="upload" size={14} /> {uploadingMarquee ? "Uploading…" : "Upload image"}
+              </button>
+              {marqueeImage && (
+                <button type="button" className="btn small" onClick={() => update({ marqueeImage: "" })}>
+                  Remove image
+                </button>
+              )}
+              <input ref={marqueeInputRef} type="file" accept="image/*" onChange={uploadMarqueeImage} hidden />
+            </div>
+            <div className="button-row">
+              <button type="button" className="btn btn-neon" onClick={() => void saveTheme("Marquee saved for every visitor.")} disabled={busy}>
+                {busy ? "Saving…" : "Save marquee"}
+              </button>
+              <button type="button" className="btn" onClick={previewMarquee} disabled={!draft.marqueeEnabled || !marqueeHasContent}>
+                <Icon name="eye" size={16} /> Preview on site
+              </button>
+            </div>
+          </section>
+
+          <section className="panel preview-panel">
+            <div className="panel-head"><h2>Preview</h2><span className="muted small">Before saving</span></div>
+            <p className="muted small">This preview uses the settings above. The public site changes only after you save.</p>
+            {draft.marqueeEnabled && marqueeHasContent ? (
+              <div
+                className={cx("marquee", draft.marqueeDirection === "right" && "reverse", "marquee-settings-preview")}
+                style={{ background: draft.marqueeBg, color: draft.marqueeTextColor, ["--mq-speed" as string]: marqueeDuration }}
+              >
+                <div className="marquee-track">
+                  {[0, 1].map((copy) => (
+                    <span className="marquee-item" key={copy}>
+                      {marqueeImage && <img src={marqueeImage} alt="" />}
+                      <span>{marqueeText}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="state-box">
+                <p className="muted">{draft.marqueeEnabled ? "Add a message or image to see the marquee." : "The marquee is turned off."}</p>
+              </div>
+            )}
+            <div className="marquee-preview">
+              <span>{draft.marqueeDirection === "right" ? "Left to right" : "Right to left"}</span>
+              <span className="muted">·</span>
+              <span>Speed {draft.marqueeSpeed}</span>
+              <span className="muted">·</span>
+              <strong>{marqueeText || "No message"}</strong>
             </div>
           </section>
         </div>
@@ -1894,8 +2046,10 @@ function SettingsInner() {
       )}
 
       <div className="settings-footer">
-        <button type="button" className="btn" onClick={reloadSaved}>Revert preview</button>
-        <button type="button" className="btn btn-neon" onClick={saveTheme} disabled={busy}>{busy ? "Saving…" : "Save appearance"}</button>
+        {(tab === "appearance" || tab === "marquee") && (
+          <button type="button" className="btn" onClick={reloadSaved}>Revert preview</button>
+        )}
+        <button type="button" className="btn btn-neon" onClick={() => void saveCurrent()} disabled={busy}>{saveLabel}</button>
       </div>
     </div>
   );

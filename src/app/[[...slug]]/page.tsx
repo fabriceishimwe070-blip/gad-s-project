@@ -18,7 +18,7 @@ import {
   VideosPage,
   WatchPage,
 } from "@/components/Public";
-import { PortfolioPage, PortfolioEditor } from "@/components/Portfolio";
+import { PortfolioPage, PortfolioSectionPage, PortfolioEditor } from "@/components/Portfolio";
 import {
   AdminPage,
   AuthPage,
@@ -66,7 +66,7 @@ function RouteView() {
     case "live":
       return <LivePage />;
     case "portfolio":
-      return <PortfolioPage />;
+      return second ? <PortfolioSectionPage slug={decodeURIComponent(second)} /> : <PortfolioPage />;
     case "watch":
       return second ? <WatchPage id={decodeURIComponent(second)} /> : <NotFound />;
     case "library":
