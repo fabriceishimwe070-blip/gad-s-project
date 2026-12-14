@@ -1,5 +1,5 @@
 /**
- * GOD'S PORTFOLIO - API.
+ * GAD'S PORTFOLIO - API.
  * One route handler for the whole application, grouped by feature.
  * Every owner-only operation is authorized on the server.
  */
@@ -299,7 +299,7 @@ async function homeData(user: SessionUser | null) {
     const selected = take(items, limit);
     if (selected.length) sections.push({ key, title, reason, items: selected });
   };
-  add("latest", "Latest Productions", "The most recent work published on GOD'S PORTFOLIO.", latest, 12);
+  add("latest", "Latest Productions", "The most recent work published on GAD'S PORTFOLIO.", latest, 12);
   add("trending", "Trending Now", "The most viewed published productions.", trending, 10);
   add("documentaries", "Documentaries", "Short and long-form documentary work.", documentaries, 8);
   add("highlights", "Highlights", "Short vertical moments.", highlights, 8);
@@ -480,7 +480,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         streamingConfigured: livekitConfig().missing.length === 0,
         livekitMissing: livekitConfig().missing,
         maxUploadMb: uploadLimitMb(),
-        site: site?.value || { name: "GOD'S PORTFOLIO", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
+        site: site?.value || { name: "GAD'S PORTFOLIO", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
         portfolioPublished: Boolean((portfolio?.value as Record<string, unknown> | null)?.published),
       },
     });

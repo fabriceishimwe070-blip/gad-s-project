@@ -13,20 +13,20 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.startsWith("http")
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "GOD'S PORTFOLIO — Stories, documentaries, photography and sound",
-    template: "%s · GOD'S PORTFOLIO",
+    default: "GAD'S PORTFOLIO — Stories, documentaries, photography and sound",
+    template: "%s · GAD'S PORTFOLIO",
   },
   description:
-    "GOD'S PORTFOLIO is the creative media and professional portfolio platform of Ishimwe Fabrice: films, documentaries, highlights, photography, audio, livestreams and a professional portfolio.",
-  applicationName: "GOD'S PORTFOLIO",
+    "GAD'S PORTFOLIO is the creative media and professional portfolio platform of Ishimwe Fabrice: films, documentaries, highlights, photography, audio, livestreams and a professional portfolio.",
+  applicationName: "GAD'S PORTFOLIO",
   authors: [{ name: "Ishimwe Fabrice" }],
   creator: "Ishimwe Fabrice",
-  keywords: ["GOD'S PORTFOLIO", "Ishimwe Fabrice", "documentaries", "photography", "portfolio", "filmmaking"],
+  keywords: ["GAD'S PORTFOLIO", "Ishimwe Fabrice", "documentaries", "photography", "portfolio", "filmmaking"],
   openGraph: {
-    title: "GOD'S PORTFOLIO",
+    title: "GAD'S PORTFOLIO",
     description: "Films, documentaries, highlights, photography, audio and a professional portfolio.",
     type: "website",
-    siteName: "GOD'S PORTFOLIO",
+    siteName: "GAD'S PORTFOLIO",
   },
   robots: { index: true, follow: true },
 };

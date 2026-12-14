@@ -1,5 +1,5 @@
 /**
- * GOD'S PORTFOLIO - server data layer.
+ * GAD'S PORTFOLIO - server data layer.
  * Prisma client, theme, storage, notifications, activity logs and the
  * personalized recommendation engine.
  *

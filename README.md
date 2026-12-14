@@ -1,4 +1,4 @@
-# GOD'S PORTFOLIO
+# GAD'S PORTFOLIO
 
 A cinematic media and professional-identity platform for **Ishimwe Fabrice**: a YouTube-style feed, highlights, videos and documentaries, an image gallery, audio + a persistent music player, live events, a portfolio, a creator studio, and viewer accounts with personalized recommendations and download approvals.
 
@@ -55,7 +55,7 @@ Because the 20-file cap leaves no room for a `prisma/migrations/` directory (eac
 
 ### A. Create the Neon database
 
-1. Go to <https://neon.tech>, create a project (e.g. `gods-portfolio`) in the region closest to your audience.
+1. Go to <https://neon.tech>, create a project (e.g. `gads-portfolio`) in the region closest to your audience.
 2. Open **Dashboard → Connect** (or **Connection Details**).
 3. Copy **both** connection strings:
    - **Pooled** — host contains `-pooler`. This becomes `DATABASE_URL`.
@@ -198,7 +198,7 @@ Notes:
    ```powershell
    git init
    git add .
-   git commit -m "GOD'S PORTFOLIO initial commit"
+   git commit -m "GAD'S PORTFOLIO initial commit"
    git branch -M main
    git remote add origin https://github.com/<your-username>/<repo>.git
    git push -u origin main

@@ -1,5 +1,5 @@
 /**
- * GOD'S PORTFOLIO - shared client types and API helpers.
+ * GAD'S PORTFOLIO - shared client types and API helpers.
  */
 
 export type Role = "OWNER" | "VISITOR";

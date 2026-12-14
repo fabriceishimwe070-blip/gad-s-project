@@ -307,7 +307,7 @@ export function ProductionCard({ production, autoplay = false, vertical = false 
         <span className="owner-avatar">{production.type === "IMAGE" ? <Icon name="image" size={15} /> : <span>G</span>}</span>
         <div className="card-text">
           <h3>{production.title}</h3>
-          <p className="owner-line">GOD'S PORTFOLIO</p>
+          <p className="owner-line">GAD'S PORTFOLIO</p>
           <p className="meta-line">
             {fmtCount(production.viewCount)} views · {fmtDate(production.publishedAt)}
             {production.docLength ? ` · ${production.docLength === "LONG" ? "Long" : "Short"}` : ""}
@@ -328,7 +328,7 @@ export function ProductionRow({ item }: { item: Item }) {
       </div>
       <div>
         <strong>{item.title}</strong>
-        <p className="muted small">GOD'S PORTFOLIO · {fmtCount(item.viewCount)} views</p>
+        <p className="muted small">GAD'S PORTFOLIO · {fmtCount(item.viewCount)} views</p>
         <p className="muted small">{fmtDate(item.publishedAt)}{item.category ? ` · ${item.category}` : ""}</p>
       </div>
     </Link>
@@ -409,7 +409,7 @@ export function HomePage() {
       <div className="home-head">
         <div>
           <h1>Recommended</h1>
-          <p className="muted small">Latest uploads from GOD'S PORTFOLIO</p>
+          <p className="muted small">Latest uploads from GAD'S PORTFOLIO</p>
         </div>
         <div className="home-sort" role="tablist" aria-label="Sort long videos">
           {HOME_SORTS.map((option) => (
@@ -516,7 +516,7 @@ export function FollowingPage() {
       <div className="follow-channel">
         <span className="owner-avatar large"><span>G</span></span>
         <div>
-          <strong>GOD'S PORTFOLIO</strong>
+          <strong>GAD'S PORTFOLIO</strong>
           <p className="muted small">Ishimwe Fabrice · {following ? "Following" : "Not following"}</p>
         </div>
       </div>
@@ -524,7 +524,7 @@ export function FollowingPage() {
         <InfiniteGrid base={LONG_FEED} empty="No long videos published yet." />
       ) : (
         <EmptyState
-          title="Follow GOD'S PORTFOLIO"
+          title="Follow GAD'S PORTFOLIO"
           body="New long videos and shorts will appear here."
           action={<FollowButton />}
         />
@@ -562,7 +562,7 @@ export function SearchPage() {
       <header className="page-head">
         <div>
           <span className="eyebrow">Search & discovery</span>
-          <h1>{q ? `Results for “${q}”` : "Search GOD'S PORTFOLIO"}</h1>
+          <h1>{q ? `Results for “${q}”` : "Search GAD'S PORTFOLIO"}</h1>
         </div>
       </header>
 
@@ -658,7 +658,7 @@ export function FollowButton({ compact = false }: { compact?: boolean }) {
     }
     setFollowing(next);
     window.dispatchEvent(new Event("gad-follow"));
-    toast(next ? "Following GOD'S PORTFOLIO." : "Unfollowed GOD'S PORTFOLIO.", next ? "success" : "info");
+    toast(next ? "Following GAD'S PORTFOLIO." : "Unfollowed GAD'S PORTFOLIO.", next ? "success" : "info");
   };
 
   return (
@@ -668,8 +668,8 @@ export function FollowButton({ compact = false }: { compact?: boolean }) {
       onClick={toggle}
       disabled={!ready}
       aria-pressed={following}
-      aria-label={following ? "Following GOD'S PORTFOLIO" : "Follow GOD'S PORTFOLIO"}
-      title={following ? "Following GOD'S PORTFOLIO" : "Follow GOD'S PORTFOLIO"}
+      aria-label={following ? "Following GAD'S PORTFOLIO" : "Follow GAD'S PORTFOLIO"}
+      title={following ? "Following GAD'S PORTFOLIO" : "Follow GAD'S PORTFOLIO"}
     >
       <Icon name={following ? "check" : "plus"} size={compact ? 16 : 18} />
       {!compact && <span>{following ? "Following" : "Follow"}</span>}
@@ -1267,7 +1267,7 @@ export function WatchPage({ id }: { id: string }) {
               </div>
               <div>
                 <h2>{production.title}</h2>
-                <p className="muted">{production.artist || "GOD'S PORTFOLIO"} · {fmtDuration(production.duration)}</p>
+                <p className="muted">{production.artist || "GAD'S PORTFOLIO"} · {fmtDuration(production.duration)}</p>
                 <audio controls src={production.mediaUrl || undefined} onPlay={() => void api("/api/events", { method: "POST", body: JSON.stringify({ kind: "audio", productionId: production.id }) }).catch(() => undefined)} />
               </div>
             </div>
@@ -1302,7 +1302,7 @@ export function WatchPage({ id }: { id: string }) {
             <div className="watch-channel">
               <span className="owner-avatar watch-avatar"><span>G</span></span>
               <div className="watch-channel-copy">
-                <strong>GOD'S PORTFOLIO</strong>
+                <strong>GAD'S PORTFOLIO</strong>
                 <p className="muted small">Ishimwe Fabrice</p>
               </div>
               <div className="watch-channel-actions">
@@ -1404,7 +1404,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const item = production;
-  const tag = (item.category || "GOD'S").replace(/[^a-zA-Z0-9]+/g, "");
+  const tag = (item.category || "GAD'S").replace(/[^a-zA-Z0-9]+/g, "");
 
   useEffect(() => {
     const video = ref.current;
@@ -1498,11 +1498,11 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
         </div>
 
         <div className="short-info">
-          <Link href="/following" className="short-owner"><span className="owner-avatar"><span>G</span></span> GOD'S PORTFOLIO</Link>
+          <Link href="/following" className="short-owner"><span className="owner-avatar"><span>G</span></span> GAD'S PORTFOLIO</Link>
           <h2>{item.title}</h2>
           <p>{item.description || item.category}</p>
           <div className="short-tags">
-            <span>#{tag || "GOD"}</span>
+            <span>#{tag || "GAD"}</span>
             <span>{fmtCount(item.viewCount)} views</span>
           </div>
         </div>
@@ -1608,7 +1608,7 @@ export function GalleryPage() {
   const items = collection === "ALL" ? scoped : scoped.filter((item) => photoCollection(item) === collection);
   const open = openIndex !== null ? items[openIndex] : null;
   const openAt = (item: Item) => setOpenIndex(items.findIndex((entry) => entry.id === item.id));
-  const handle = ((config.site.name || "GOD'S PORTFOLIO").toLowerCase().replace(/[^a-z0-9]+/g, "") || "godsportfolio");
+  const handle = ((config.site.name || "GAD'S PORTFOLIO").toLowerCase().replace(/[^a-z0-9]+/g, "") || "gadsportfolio");
   const avatar = all.find((item) => item.thumbnailUrl)?.thumbnailUrl || all.find((item) => item.mediaUrl)?.mediaUrl || "";
   const posts = feed.total || all.length;
 
@@ -1673,7 +1673,7 @@ export function GalleryPage() {
             <span><strong>{tagged.length}</strong> tagged</span>
           </div>
           <p className="ig-name">{config.site.ownerName || "Ishimwe Fabrice"}</p>
-          <p className="ig-bio">{config.site.tagline || "GOD'S PORTFOLIO"}</p>
+          <p className="ig-bio">{config.site.tagline || "GAD'S PORTFOLIO"}</p>
         </div>
       </header>
 
@@ -1802,7 +1802,7 @@ export function AudioPage() {
               <span className="audio-cover">{item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" /> : <Icon name="music" size={20} />}</span>
               <div className="audio-text">
                 <strong>{item.title}</strong>
-                <small>{item.artist || "GOD'S PORTFOLIO"} · {item.category} · {fmtDuration(item.duration)}</small>
+                <small>{item.artist || "GAD'S PORTFOLIO"} · {item.category} · {fmtDuration(item.duration)}</small>
               </div>
               {item.isDefaultTrack && <span className="badge">Portfolio default</span>}
               <LikeButton production={item} />
@@ -2355,7 +2355,7 @@ export function NotFound() {
     <div className="page">
       <EmptyState
         title="Page not found"
-        body="The page you requested does not exist on GOD'S PORTFOLIO."
+        body="The page you requested does not exist on GAD'S PORTFOLIO."
         action={<Link href="/" className="btn btn-neon">Back to home</Link>}
       />
     </div>
