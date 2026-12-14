@@ -1,8 +1,8 @@
 {
-  "name": "gads-project",
+  "name": "gods-portfolio",
   "version": "1.0.0",
   "private": true,
-  "description": "GAD'S PROJECT - creative media and professional identity platform. Made by Programmer Ishimwe Fabrice.",
+  "description": "GOD'S PORTFOLIO - creative media and professional identity platform. Made by Programmer Ishimwe Fabrice.",
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",

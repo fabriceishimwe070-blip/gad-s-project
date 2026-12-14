@@ -395,7 +395,7 @@ function PortfolioSignoff() {
   return (
     <div className="portfolio-signoff">
       <span className="hero-letter small">G</span>
-      <p>GAD&apos;S PROJECT</p>
+      <p>GOD'S PORTFOLIO</p>
       <small>Made by Programmer Ishimwe Fabrice</small>
     </div>
   );
@@ -634,7 +634,7 @@ function PortfolioHero({ section, owner, contactHref }: { section: PortfolioSect
           y={numberValue(content.photoY, 50)}
           alt={name}
         />
-        <span className="photo-caption">Ishimwe Fabrice · GAD&apos;S PROJECT</span>
+        <span className="photo-caption">Ishimwe Fabrice · GOD'S PORTFOLIO</span>
       </div>
     </section>
   );
@@ -857,7 +857,7 @@ function AudioSection({
             <span className="audio-cover">{track.thumbnailUrl ? <img src={track.thumbnailUrl} alt="" /> : <Icon name="music" size={18} />}</span>
             <div>
               <strong>{track.title}</strong>
-              <small>{track.artist || "GAD'S PROJECT"} · {fmtDuration(track.duration)}</small>
+              <small>{track.artist || "GOD'S PORTFOLIO"} · {fmtDuration(track.duration)}</small>
             </div>
             <button type="button" className="link-btn" onClick={() => music.openLibrary()}>Library</button>
           </div>

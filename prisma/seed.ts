@@ -1,5 +1,5 @@
 /**
- * GAD'S PROJECT - safe, idempotent database seed.
+ * GOD'S PORTFOLIO - safe, idempotent database seed.
  * Creates (or updates) the single owner account, the default theme,
  * and the portfolio section scaffold. It never drops or truncates data.
  *
@@ -56,9 +56,10 @@ const DEFAULT_THEME = {
   trailLength: 18,
   trailSpeed: 0.18,
   trailOpacity: 0.55,
-  marqueeEnabled: true,
-  marqueeText: "GAD'S PROJECT — Stories, documentaries, photography and sound.",
+  marqueeEnabled: false,
+  marqueeText: "",
   marqueeImage: "",
+  marqueeFont: "",
   marqueeDirection: "left",
   marqueeSpeed: 28,
   marqueeBg: "#050505",
@@ -158,7 +159,7 @@ async function main() {
     await prisma.siteSetting.create({
       data: {
         key: "site",
-        value: { name: "GAD'S PROJECT", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
+        value: { name: "GOD'S PORTFOLIO", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
       },
     });
   }
@@ -168,9 +169,9 @@ async function main() {
     if (existing === 0) {
       const demo = [
         {
-          slug: "welcome-to-gads-project",
+          slug: "welcome-to-gods-portfolio",
           type: "VIDEO" as const,
-          title: "Welcome to GAD'S PROJECT",
+          title: "Welcome to GOD'S PORTFOLIO",
           description: "A short introduction to the platform and the work published here.",
           category: "Introduction",
           featured: true,
