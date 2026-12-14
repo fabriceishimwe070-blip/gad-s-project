@@ -23,6 +23,8 @@
     "@prisma/client": "6.19.3",
     "@vercel/blob": "2.9.0",
     "bcryptjs": "3.0.3",
+    "livekit-client": "^2.26.3",
+    "livekit-server-sdk": "^2.20.2",
     "next": "15.5.29",
     "react": "19.1.0",
     "react-dom": "19.1.0"

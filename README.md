@@ -82,8 +82,9 @@ OWNER_PASSWORD="choose-a-strong-password"
 OWNER_NAME="Ishimwe Fabrice"
 NEXT_PUBLIC_SITE_URL="http://localhost:3000"
 BLOB_READ_WRITE_TOKEN=""
-STREAMING_SERVICE_KEY=""
-STREAMING_PLAYBACK_URL=""
+LIVEKIT_URL="wss://your-project.livekit.cloud"
+LIVEKIT_API_KEY=""
+LIVEKIT_API_SECRET=""
 MAX_UPLOAD_MB="51200"
 ```
 
@@ -166,10 +167,28 @@ Local media uploads without a Blob token go to `public/uploads/` (git-ignored, l
 - The site sends **no email** and has no verification codes. Viewer accounts use an email + password that you create directly in the app.
 - The owner password is reset by editing `OWNER_PASSWORD` in `.env` and running `npm run db:seed`.
 
-**Livestreaming (optional):**
+**Livestreaming (LiveKit Cloud):**
 
-- The app manages live events and embeds a provider playback URL (`STREAMING_PLAYBACK_URL` / per-event URL).
-- A browser cannot publish RTMP by itself. Use OBS, a capture card/HDMI input, or a provider's studio. The in-app camera preview is honest browser capture only, not simulated broadcasting.
+Live video uses [LiveKit](https://livekit.io). The owner goes live from **Studio → Live studio** with the in-app camera/microphone; viewers watch on **/live**. No OBS or RTMP bridge is required.
+
+1. Create a project at <https://cloud.livekit.io> and open **Settings → Keys**.
+2. Copy the **WebSocket URL** (`wss://<project>.livekit.cloud`), the **API key** and the **API secret**.
+3. Add them locally and in Vercel (Production + Preview):
+
+   ```dotenv
+   LIVEKIT_URL="wss://<project>.livekit.cloud"
+   LIVEKIT_API_KEY="<api key>"
+   LIVEKIT_API_SECRET="<api secret>"
+   ```
+
+4. Redeploy. Open **Settings → Account & system** (or the Admin overview) and confirm **Live video (LiveKit)** shows *Configured*.
+
+Notes:
+
+- The `wss://` URL is only handed to the LiveKit SDK. Opening it directly in a browser tab will show a "temporarily unavailable" page — that is expected and not the app flow.
+- The secret never reaches the browser. `POST /api/live/token` signs a short-lived (2 hour) token: the owner gets publish rights, viewers get subscribe-only.
+- If the variables are missing the API returns a precise `503` naming the missing key, and the UI shows the same message instead of a broken player.
+- If your project still uses the older `STREAMING_PLAYBACK_URL` / `STREAMING_SERVICE_KEY` names, they are read as `LIVEKIT_URL` and `LIVEKIT_API_SECRET` fallbacks. The explicit `LIVEKIT_*` variables always win, and `LIVEKIT_API_KEY` is always required.
 
 ### H. Deploy with GitHub + Vercel
 
@@ -200,8 +219,9 @@ Local media uploads without a Blob token go to `public/uploads/` (git-ignored, l
    | `OWNER_NAME` | `Ishimwe Fabrice` |
    | `NEXT_PUBLIC_SITE_URL` | `https://<your-project>.vercel.app` (update after first deploy if needed) |
    | `BLOB_READ_WRITE_TOKEN` | Vercel Blob token |
-   | `STREAMING_SERVICE_KEY` | optional |
-   | `STREAMING_PLAYBACK_URL` | optional |
+   | `LIVEKIT_URL` | `wss://<project>.livekit.cloud` |
+   | `LIVEKIT_API_KEY` | LiveKit API key |
+   | `LIVEKIT_API_SECRET` | LiveKit API secret |
    | `MAX_UPLOAD_MB` | `51200` (local disk only; Blob uploads are not limited by this) |
 
 7. Deploy. Add the production domain to Neon if you restrict connections (Neon allows TLS by default).

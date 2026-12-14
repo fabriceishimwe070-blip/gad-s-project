@@ -103,7 +103,7 @@ export function Photo({
 
 function SectionShell({ section, owner, children }: { section: PortfolioSectionData; owner: boolean; children: React.ReactNode }) {
   return (
-    <section className={`portfolio-section section-${section.kind}`} id={section.kind}>
+    <section className={`portfolio-section section-${section.kind}`} id={`section-${section.id}`} data-kind={section.kind}>
       <div className="portfolio-section-inner">
         <header className="portfolio-section-head">
           <span className="section-index">{String(section.order + 1).padStart(2, "0")}</span>
@@ -238,6 +238,14 @@ export function PortfolioPage() {
           <button type="button" className="btn" onClick={music.openLibrary}><Icon name="folder" size={16} /> Music library</button>
         </div>
       </div>
+
+      {visible.filter((section) => section.kind !== "hero").length > 1 && (
+        <nav className="portfolio-nav" aria-label="Portfolio sections">
+          {visible.filter((section) => section.kind !== "hero").map((section) => (
+            <a key={section.id} href={`#section-${section.id}`}>{section.title}</a>
+          ))}
+        </nav>
+      )}
 
       {visible.filter((section) => section.kind !== "hero").map((section) => (
         <PortfolioSectionView
@@ -549,27 +557,72 @@ function CertificateCard({ entry }: { entry: Content }) {
 }
 
 function PortfolioGallery({ images }: { images: Content[] }) {
+  const photos = images.filter((item) => text(item.url).trim());
   const [open, setOpen] = useState<number | null>(null);
-  const image = open !== null ? images[open] : null;
-  if (!images.length) return null;
+  const [limit, setLimit] = useState(24);
+  const shown = photos.slice(0, limit);
+
+  useEffect(() => {
+    if (open === null || photos.length < 2) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setOpen((value) => (value === null ? null : (value - 1 + photos.length) % photos.length));
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setOpen((value) => (value === null ? null : (value + 1) % photos.length));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, photos.length]);
+
+  if (!photos.length) return null;
+  const image = open !== null ? photos[open] : null;
+
   return (
     <>
       <div className="portfolio-gallery">
-        {images.map((item, index) => (
-          <button key={index} type="button" className={cx("portfolio-gallery-item", `mask-${text(item.shape, "rounded")}`)} onClick={() => setOpen(index)}>
-            <img src={text(item.url)} alt={text(item.caption)} />
-            {text(item.caption) && <span className="gallery-caption">{text(item.caption)}</span>}
-          </button>
-        ))}
+        {shown.map((item, index) => {
+          const caption = text(item.caption);
+          return (
+            <button
+              key={`${text(item.url)}-${index}`}
+              type="button"
+              className="portfolio-gallery-item"
+              onClick={() => setOpen(index)}
+              aria-label={caption ? `Open photograph: ${caption}` : `Open photograph ${index + 1}`}
+            >
+              <img src={text(item.url)} alt={caption || `Photograph ${index + 1}`} loading="lazy" decoding="async" />
+              {caption && <span className="gallery-caption">{caption}</span>}
+            </button>
+          );
+        })}
       </div>
+      {photos.length > limit && (
+        <div className="portfolio-gallery-foot">
+          <button type="button" className="btn" onClick={() => setLimit((value) => value + 24)}>
+            Show {Math.min(24, photos.length - limit)} more photographs
+          </button>
+        </div>
+      )}
       {image && open !== null && (
-        <Modal title={text(image.caption, "Photograph")} onClose={() => setOpen(null)} wide footer={
-          <div className="modal-nav">
-            <button type="button" className="btn" onClick={() => setOpen((value) => (value === null ? null : (value - 1 + images.length) % images.length))}>Previous</button>
-            <button type="button" className="btn" onClick={() => setOpen((value) => (value === null ? null : (value + 1) % images.length))}>Next</button>
-          </div>
-        }>
-          <img className="full-image" src={text(image.url)} alt={text(image.caption)} />
+        <Modal
+          title={text(image.caption, "Photograph")}
+          subtitle={`${open + 1} of ${photos.length}`}
+          onClose={() => setOpen(null)}
+          wide
+          footer={
+            <div className="modal-nav">
+              <button type="button" className="btn" onClick={() => setOpen((value) => (value === null ? null : (value - 1 + photos.length) % photos.length))} disabled={photos.length < 2}>Previous</button>
+              <span className="muted small">{open + 1} / {photos.length}</span>
+              <button type="button" className="btn" onClick={() => setOpen((value) => (value === null ? null : (value + 1) % photos.length))} disabled={photos.length < 2}>Next</button>
+              <a className="btn" href={text(image.url)} target="_blank" rel="noreferrer">Open original</a>
+            </div>
+          }
+        >
+          <img className="full-image" src={text(image.url)} alt={text(image.caption, "Photograph")} />
           {text(image.caption) && <p className="muted center">{text(image.caption)}</p>}
         </Modal>
       )}
@@ -751,9 +804,14 @@ export function PortfolioEditor() {
     return <div className="page"><EmptyState title="Owner access only" body="You are signed in as a viewer. Portfolio editing is restricted to the owner." /></div>;
   }
 
-  const updateContent = (next: Content) => {
+  const updateContent = (updater: Content | ((current: Content) => Content)) => {
     if (!selected) return;
-    setSections((previous) => previous.map((section) => section.id === selected.id ? { ...section, draftContent: next, content: section.content } : section));
+    setSections((previous) => previous.map((section) => {
+      if (section.id !== selected.id) return section;
+      const current = contentOf(section);
+      const next = typeof updater === "function" ? updater(current) : updater;
+      return { ...section, draftContent: next, content: section.content };
+    }));
   };
   const updateTitle = (title: string) => {
     if (!selected) return;
@@ -828,15 +886,19 @@ export function PortfolioEditor() {
   const publish = async () => {
     setBusy(true);
     try {
-      // Persist every section held in the editor, not just the open one. A photo
-      // uploaded into another section then published must reach visitors too.
-      for (const section of sections) {
-        await api("/api/portfolio", {
-          method: "PATCH",
-          body: JSON.stringify({ id: section.id, title: section.title, content: contentOf(section) }),
-        });
-      }
-      const result = await api<{ changed?: boolean }>("/api/portfolio/publish", { method: "POST" });
+      // One atomic request: every section in the editor is saved as both the
+      // draft and the public snapshot, so nothing is lost between requests.
+      const result = await api<{ changed?: boolean }>("/api/portfolio/publish", {
+        method: "POST",
+        body: JSON.stringify({
+          sections: sections.map((section) => ({
+            id: section.id,
+            title: section.title,
+            content: contentOf(section),
+            visible: section.visible,
+          })),
+        }),
+      });
       toast(result?.changed === false ? "Portfolio is already up to date." : "Portfolio published. Visitors can now see it.", "success");
       await load();
     } catch (caught) {
@@ -980,10 +1042,10 @@ function SectionEditor({
 }: {
   kind: string;
   content: Content;
-  onChange: (content: Content) => void;
+  onChange: (updater: (current: Content) => Content) => void;
   assets: Item[];
 }) {
-  const set = (patch: Content) => onChange({ ...content, ...patch });
+  const set = (patch: Content) => onChange((current) => ({ ...current, ...patch }));
   const paragraphsValue = paragraphs(content.paragraphs);
 
   if (kind === "hero") {
@@ -1164,14 +1226,7 @@ function SectionEditor({
         <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
         {images.map((image, index) => (
           <RowCard key={index} title={image.caption || `Photograph ${index + 1}`} onRemove={() => set({ images: images.filter((_, imageIndex) => imageIndex !== index) })}>
-            <div className="form-grid two">
-              <Field label="Caption" value={image.caption || ""} onChange={(value) => updateImage(index, { caption: value })} />
-              <label className="field"><span>Shape / mask</span>
-                <select value={image.shape || "rounded"} onChange={(event) => updateImage(index, { shape: event.target.value })}>
-                  {SHAPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
-            </div>
+            <Field label="Caption" value={image.caption || ""} onChange={(value) => updateImage(index, { caption: value })} />
             <Field label="Image URL" value={image.url || ""} onChange={(value) => updateImage(index, { url: value })} />
             <div className="button-row">
               <FileButton label={image.url ? "Replace photograph" : "Upload photograph"} accept="image/*" kind="image" onUploaded={(url) => updateImage(index, { url })} />
@@ -1179,7 +1234,7 @@ function SectionEditor({
             </div>
           </RowCard>
         ))}
-        <button type="button" className="btn" onClick={() => set({ images: [...images, { url: "", caption: "", shape: "rounded" }] })}><Icon name="plus" size={15} /> Add photograph</button>
+        <button type="button" className="btn" onClick={() => set({ images: [...images, { url: "", caption: "" }] })}><Icon name="plus" size={15} /> Add photograph</button>
       </>
     );
   }

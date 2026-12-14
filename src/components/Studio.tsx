@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type * as LiveKit from "livekit-client";
 import {
   api,
   cx,
@@ -553,12 +554,9 @@ type AdminOverview = {
     user: { name: string | null };
     production: { title: string; slug: string; type: MediaType; thumbnailUrl: string | null };
   }>;
-  recentActivity: ActivityRow[];
   categories: Array<{ category: string; productions: number; views: number }>;
   system: { database: boolean; unpooled: boolean; storage: string; streaming: boolean; auth: boolean };
 };
-
-type ActivityRow = { id: string; actorEmail: string | null; action: string; detail: string | null; createdAt: string };
 
 export function StudioHome() {
   return <OwnerGate><StudioDashboard /></OwnerGate>;
@@ -654,22 +652,13 @@ function StudioDashboard() {
 
             <section className="panel">
               <div className="panel-head">
-                <h2>Recent activity</h2>
-                <Link href="/admin" className="link-btn">Admin log</Link>
+                <h2>Publishing shortcuts</h2>
               </div>
-              {data.recentActivity.length === 0 ? (
-                <p className="empty">Activity appears here as you work.</p>
-              ) : (
-                <ul className="activity-list compact">
-                  {data.recentActivity.slice(0, 7).map((row) => (
-                    <li key={row.id}>
-                      <span className={cx("activity-dot", row.action.split(".")[0])} />
-                      <div><strong>{row.action.replaceAll(".", " · ")}</strong><small>{row.detail || row.actorEmail || "—"}</small></div>
-                      <small className="muted">{fmtDateTime(row.createdAt)}</small>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <div className="quick-links">
+                <Link href="/studio/portfolio" className="quick-link"><Icon name="portfolio" size={18} /><span><strong>Portfolio editor</strong><small>Update the public portfolio and publish changes.</small></span></Link>
+                <Link href="/studio/live" className="quick-link"><Icon name="live" size={18} /><span><strong>Live studio</strong><small>Camera, microphone and broadcast controls.</small></span></Link>
+                <Link href="/studio/content" className="quick-link"><Icon name="video" size={18} /><span><strong>Media library</strong><small>Upload, edit and publish productions.</small></span></Link>
+              </div>
             </section>
           </div>
 
@@ -1890,7 +1879,7 @@ function SettingsInner() {
               <li><span>PostgreSQL (pooled)</span><span className={cx("pill", "ok")}>Configured</span></li>
               <li><span>PostgreSQL (direct)</span><span className={cx("pill", "ok")}>Used for migrations</span></li>
               <li><span>Session secret</span><span className={cx("pill", "ok")}>Server-side only</span></li>
-              <li><span>Streaming provider</span><span className={cx("pill", config.streamingConfigured ? "ok" : "warn")}>{config.streamingConfigured ? "Configured" : "Playback URL mode"}</span></li>
+              <li><span>Live video (LiveKit)</span><span className={cx("pill", config.streamingConfigured ? "ok" : "warn")} title={config.livekitMissing.join(", ")}>{config.streamingConfigured ? "Configured" : `Missing: ${config.livekitMissing.join(", ")}`}</span></li>
               <li><span>Object storage</span><span className={cx("pill", config.storage === "blob" ? "ok" : "warn")}>{config.storage === "blob" ? "Vercel Blob" : "Local (dev)"}</span></li>
             </ul>
           </section>
@@ -1923,26 +1912,51 @@ type LiveStreamRow = {
   status: "OFFLINE" | "LIVE" | "ENDED";
   playbackUrl: string | null;
   embedUrl: string | null;
+  roomName?: string;
   startedAt: string | null;
   endedAt: string | null;
   createdAt: string;
 };
 
 type LiveCommentRow = { id: string; name: string; body: string; hidden: boolean; createdAt: string };
+type LiveParticipant = { identity: string; name: string; state?: string; joinedAt: number; isPublisher: boolean; tracks: number };
+type LiveTokenResponse = { token: string; serverUrl: string; roomName: string; identity: string; name: string; role: "host" | "viewer"; expiresIn: number };
+
+function liveErrorText(caught: unknown): string {
+  const message = caught instanceof Error ? caught.message : String(caught || "");
+  if (/permission|notallowed|not allowed|denied/i.test(message)) {
+    return "Camera or microphone permission was blocked. Allow access in your browser and try again.";
+  }
+  if (/websocket|network|failed to fetch|connection|timeout|unreachable/i.test(message)) {
+    return "Could not reach the live video service. Check your internet connection and try again.";
+  }
+  return message || "The live broadcast could not start.";
+}
 
 export function LiveStudioPage() {
   return <OwnerGate><LiveStudioInner /></OwnerGate>;
 }
 
 function LiveStudioInner() {
-  const { config, toast } = useApp();
+  const { toast, config } = useApp();
   const [streams, setStreams] = useState<LiveStreamRow[]>([]);
   const [comments, setComments] = useState<LiveCommentRow[]>([]);
+  const [participantRows, setParticipantRows] = useState<LiveParticipant[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ title: "", description: "", playbackUrl: "", embedUrl: "" });
+  const [form, setForm] = useState({ title: "", description: "" });
+  const [connecting, setConnecting] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [micOn, setMicOn] = useState(false);
+  const [connectError, setConnectError] = useState("");
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [cameraId, setCameraId] = useState("");
+  const [hostIdentity, setHostIdentity] = useState("");
+  const roomRef = useRef<LiveKit.Room | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1965,10 +1979,35 @@ function LiveStudioInner() {
   const selected = useMemo(() => streams.find((stream) => stream.id === selectedId) || null, [streams, selectedId]);
 
   useEffect(() => {
-    if (selected) {
-      setForm({ title: selected.title, description: selected.description || "", playbackUrl: selected.playbackUrl || "", embedUrl: selected.embedUrl || "" });
-    }
+    if (selected) setForm({ title: selected.title, description: selected.description || "" });
   }, [selected?.id]);
+
+  const attachLocalVideo = useCallback((room: LiveKit.Room) => {
+    const publications = Array.from(room.localParticipant.videoTrackPublications.values());
+    const publication = publications.find((item) => item.source === "camera") || publications[0];
+    if (publication?.track && videoRef.current) {
+      publication.track.attach(videoRef.current);
+      videoRef.current.play().catch(() => undefined);
+    }
+  }, []);
+
+  const disconnect = useCallback(() => {
+    const room = roomRef.current;
+    roomRef.current = null;
+    if (room) {
+      room.localParticipant.setCameraEnabled(false).catch(() => undefined);
+      room.localParticipant.setMicrophoneEnabled(false).catch(() => undefined);
+      room.disconnect();
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setConnected(false);
+    setCameraOn(false);
+    setMicOn(false);
+    setHostIdentity("");
+    setParticipantRows([]);
+  }, []);
+
+  useEffect(() => () => disconnect(), [disconnect]);
 
   const loadComments = useCallback(async (streamId: string | null) => {
     if (!streamId) return setComments([]);
@@ -1984,8 +2023,34 @@ function LiveStudioInner() {
     void loadComments(selectedId);
   }, [selectedId, loadComments]);
 
-  const createStream = async () => {
-    if (form.title.trim().length < 2) return toast("Give the broadcast a title.", "error");
+  const loadParticipants = useCallback(async (streamId: string) => {
+    if (!config.streamingConfigured) {
+      setParticipantRows([]);
+      return;
+    }
+    try {
+      const data = await api<{ items: LiveParticipant[] }>(`/api/live/participants?streamId=${encodeURIComponent(streamId)}`);
+      setParticipantRows(data.items);
+    } catch {
+      // An empty room or a temporary LiveKit hiccup must not break the studio.
+    }
+  }, [config.streamingConfigured]);
+
+  useEffect(() => {
+    if (!selectedId || !config.streamingConfigured) {
+      setParticipantRows([]);
+      return;
+    }
+    void loadParticipants(selectedId);
+    const timer = window.setInterval(() => void loadParticipants(selectedId), 8000);
+    return () => window.clearInterval(timer);
+  }, [selectedId, loadParticipants, config.streamingConfigured]);
+
+  const createStream = async (): Promise<LiveStreamRow | null> => {
+    if (form.title.trim().length < 2) {
+      toast("Give the broadcast a title.", "error");
+      return null;
+    }
     setBusy(true);
     try {
       const data = await api<{ stream: LiveStreamRow }>("/api/live", {
@@ -1994,28 +2059,169 @@ function LiveStudioInner() {
       });
       setStreams((current) => [data.stream, ...current]);
       setSelectedId(data.stream.id);
-      toast("Broadcast created offline.", "success");
+      toast("Broadcast created offline. Go live when your camera is ready.", "success");
+      return data.stream;
     } catch (caught) {
       toast(caught instanceof Error ? caught.message : "Could not create the broadcast.", "error");
+      return null;
     } finally {
       setBusy(false);
     }
   };
 
-  const act = async (action: "start" | "end" | "update") => {
+  const goLive = async () => {
+    if (connecting || connected) return;
+    setConnecting(true);
+    setConnectError("");
+    try {
+      let stream = selected;
+      if (!stream) stream = await createStream();
+      if (!stream) return;
+      const activeStream = stream;
+      const token = await api<LiveTokenResponse>("/api/live/token", {
+        method: "POST",
+        body: JSON.stringify({ streamId: stream.id }),
+      });
+      const { Room, RoomEvent } = await import("livekit-client");
+      const room = new Room({ adaptiveStream: true, dynacast: true });
+      roomRef.current = room;
+      room.on(RoomEvent.Disconnected, () => {
+        if (roomRef.current === room) {
+          roomRef.current = null;
+          setConnected(false);
+          setCameraOn(false);
+          setMicOn(false);
+        }
+      });
+      room.on(RoomEvent.ParticipantConnected, () => void loadParticipants(activeStream.id));
+      room.on(RoomEvent.ParticipantDisconnected, () => void loadParticipants(activeStream.id));
+      room.on(RoomEvent.LocalTrackPublished, () => attachLocalVideo(room));
+      await room.connect(token.serverUrl, token.token, { autoSubscribe: true });
+      setHostIdentity(token.identity);
+      const warnings: string[] = [];
+      let camera = true;
+      let mic = true;
+      try {
+        await room.localParticipant.setCameraEnabled(true);
+        attachLocalVideo(room);
+      } catch {
+        camera = false;
+        warnings.push("camera");
+      }
+      try {
+        await room.localParticipant.setMicrophoneEnabled(true);
+      } catch {
+        mic = false;
+        warnings.push("microphone");
+      }
+      if (!camera && !mic) {
+        throw new Error("Camera and microphone access was blocked. Allow both in your browser and try again.");
+      }
+      setConnected(true);
+      setCameraOn(camera);
+      setMicOn(mic);
+      if (warnings.length) setConnectError(`Publishing without ${warnings.join(" and ")}. Check browser permissions.`);
+      const media = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      setDevices(media.filter((device) => device.kind === "videoinput"));
+      const updated = await api<{ stream: LiveStreamRow }>("/api/live", {
+        method: "POST",
+        body: JSON.stringify({ action: "start", id: stream.id, ...form }),
+      });
+      setStreams((current) => current.map((item) => item.id === updated.stream.id ? updated.stream : item));
+      toast("You are live. Viewers can join from the Live page.", "success");
+      void loadParticipants(stream.id);
+    } catch (caught) {
+      disconnect();
+      const message = liveErrorText(caught);
+      setConnectError(message);
+      toast(message, "error");
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const endBroadcast = async () => {
+    const stream = selected;
+    if (stream) {
+      setBusy(true);
+      try {
+        const data = await api<{ stream: LiveStreamRow }>("/api/live", {
+          method: "POST",
+          body: JSON.stringify({ action: "end", id: stream.id }),
+        });
+        setStreams((current) => current.map((item) => item.id === data.stream.id ? data.stream : item));
+        toast("Broadcast ended. Viewers were disconnected.", "success");
+      } catch (caught) {
+        toast(caught instanceof Error ? caught.message : "Could not end the broadcast.", "error");
+      } finally {
+        setBusy(false);
+      }
+    }
+    disconnect();
+  };
+
+  const saveDetails = async () => {
     if (!selected) return;
     setBusy(true);
     try {
       const data = await api<{ stream: LiveStreamRow }>("/api/live", {
         method: "POST",
-        body: JSON.stringify({ action, id: selected.id, ...form, ...(action === "end" ? { recordingUrl: "" } : {}) }),
+        body: JSON.stringify({ action: "update", id: selected.id, ...form }),
       });
       setStreams((current) => current.map((stream) => stream.id === data.stream.id ? data.stream : stream));
-      toast(action === "start" ? "Broadcast marked live." : action === "end" ? "Broadcast ended." : "Broadcast details saved.", "success");
+      toast("Broadcast details saved.", "success");
     } catch (caught) {
       toast(caught instanceof Error ? caught.message : "Could not update the broadcast.", "error");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const toggleCamera = async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    const next = !cameraOn;
+    try {
+      await room.localParticipant.setCameraEnabled(next);
+      setCameraOn(next);
+      if (next) attachLocalVideo(room);
+      else if (videoRef.current) videoRef.current.srcObject = null;
+    } catch (caught) {
+      toast(liveErrorText(caught), "error");
+    }
+  };
+
+  const toggleMic = async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    const next = !micOn;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(next);
+      setMicOn(next);
+    } catch (caught) {
+      toast(liveErrorText(caught), "error");
+    }
+  };
+
+  const switchCamera = async (deviceId: string) => {
+    setCameraId(deviceId);
+    const room = roomRef.current;
+    if (!room) return;
+    try {
+      await room.switchActiveDevice("videoinput", deviceId);
+      attachLocalVideo(room);
+    } catch (caught) {
+      toast(liveErrorText(caught), "error");
+    }
+  };
+
+  const moderateParticipant = async (participant: LiveParticipant, action: "mute" | "unmute" | "remove") => {
+    if (!selected || !window.confirm(action === "remove" ? `Remove ${participant.name} from the broadcast?` : `${action === "mute" ? "Mute" : "Unmute"} ${participant.name}?`)) return;
+    try {
+      await api("/api/live/participants", { method: "POST", body: JSON.stringify({ streamId: selected.id, identity: participant.identity, action }) });
+      await loadParticipants(selected.id);
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not update the participant.", "error");
     }
   };
 
@@ -2028,16 +2234,31 @@ function LiveStudioInner() {
     }
   };
 
+  const remoteParticipants = participantRows.filter((participant) => participant.identity !== hostIdentity);
+
   return (
     <div className="page studio-page">
       <PageHead
         eyebrow="Live"
         title="Live studio"
-        subtitle="Create an event, connect a provider playback URL, then mark it live when you truly start broadcasting."
+        subtitle="Connect your camera and microphone, go live, and manage viewers in real time."
       >
         <Link href="/live" className="btn"><Icon name="live" size={16} /> Public live page</Link>
         <button type="button" className="btn" onClick={load} disabled={loading}><Icon name="eye" size={16} /> Refresh</button>
       </PageHead>
+
+      {!config.streamingConfigured && (
+        <div className="notice warn">
+          <Icon name="live" size={20} />
+          <div>
+            <strong>Live video is not configured yet</strong>
+            <p>
+              Add {config.livekitMissing.length ? config.livekitMissing.join(", ") : "LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET"} in
+              {" "}Vercel → Settings → Environment Variables, then redeploy. The camera preview works, but viewers cannot connect until those values exist.
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="live-layout">
         <div className="live-main">
@@ -2045,29 +2266,28 @@ function LiveStudioInner() {
             <div className="panel-head"><h2>Broadcast</h2>{selected && <StatusBadge status={selected.status} />}</div>
             <Field label="Title" value={form.title} onChange={(value) => setForm({ ...form, title: value })} placeholder="Live from Kigali" />
             <Area label="Description" rows={3} value={form.description} onChange={(value) => setForm({ ...form, description: value })} />
-            <div className="form-grid two">
-              <Field label="Playback URL (HLS / MP4)" value={form.playbackUrl} onChange={(value) => setForm({ ...form, playbackUrl: value })} placeholder="https://…/live.m3u8" />
-              <Field label="Embed URL (optional)" value={form.embedUrl} onChange={(value) => setForm({ ...form, embedUrl: value })} placeholder="https://…/embed/…" />
-            </div>
             <div className="button-row wrap">
-              <button type="button" className="btn btn-neon" onClick={createStream} disabled={busy}><Icon name="plus" size={15} /> Create new broadcast</button>
+              <button type="button" className="btn" onClick={createStream} disabled={busy || connected}><Icon name="plus" size={15} /> Create new broadcast</button>
               {selected && (
                 <>
-                  <button type="button" className="btn" onClick={() => act("update")} disabled={busy}>Save details</button>
-                  {selected.status !== "LIVE" ? (
-                    <button type="button" className="btn btn-neon" onClick={() => act("start")} disabled={busy || !form.playbackUrl} title={!form.playbackUrl ? "Add a playback URL first" : undefined}>
-                      <Icon name="live" size={16} /> Mark live
-                    </button>
+                  <button type="button" className="btn" onClick={saveDetails} disabled={busy}>Save details</button>
+                  {connected ? (
+                    <button type="button" className="btn danger" onClick={endBroadcast} disabled={busy}>End broadcast</button>
                   ) : (
-                    <button type="button" className="btn danger" onClick={() => act("end")} disabled={busy}>End broadcast</button>
+                    <button type="button" className="btn btn-neon" onClick={goLive} disabled={busy || connecting}>
+                      <Icon name="live" size={16} /> {connecting ? "Connecting…" : selected.status === "LIVE" ? "Reconnect" : "Go live"}
+                    </button>
                   )}
                 </>
               )}
             </div>
+            {selected?.status === "LIVE" && !connected && (
+              <p className="form-hint">This broadcast is marked live. Press Reconnect to publish your camera and microphone again.</p>
+            )}
             {streams.length > 0 && (
               <label className="field">
                 <span>Select broadcast</span>
-                <select value={selectedId || ""} onChange={(event) => setSelectedId(event.target.value)}>
+                <select value={selectedId || ""} onChange={(event) => setSelectedId(event.target.value)} disabled={connected}>
                   {streams.map((stream) => <option key={stream.id} value={stream.id}>{stream.title} — {stream.status}</option>)}
                 </select>
               </label>
@@ -2091,9 +2311,58 @@ function LiveStudioInner() {
         </div>
 
         <aside className="live-side">
-          <LocalCameraPreview />
+          <section className="panel camera-panel">
+            <div className="panel-head"><h2>Camera & microphone</h2><span className={cx("pill", connected ? "ok" : "warn")}>{connected ? "Publishing" : "Off"}</span></div>
+            <div className="camera-frame">
+              <video ref={videoRef} muted playsInline autoPlay />
+              {!connected && <span className="camera-placeholder"><Icon name="live" size={26} /> Camera preview</span>}
+            </div>
+            {connectError && <p className="form-error">{connectError}</p>}
+            {devices.length > 1 && (
+              <label className="field">
+                <span>Camera</span>
+                <select value={cameraId} onChange={(event) => void switchCamera(event.target.value)} disabled={!connected}>
+                  <option value="">Default camera</option>
+                  {devices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || "Camera"}</option>)}
+                </select>
+              </label>
+            )}
+            <div className="button-row wrap">
+              {connected ? (
+                <>
+                  <button type="button" className={cx("btn", !cameraOn && "danger")} onClick={toggleCamera}><Icon name="video" size={15} /> {cameraOn ? "Stop camera" : "Start camera"}</button>
+                  <button type="button" className={cx("btn", !micOn && "danger")} onClick={toggleMic}><Icon name="audio" size={15} /> {micOn ? "Mute mic" : "Unmute mic"}</button>
+                  <button type="button" className="btn danger" onClick={endBroadcast} disabled={busy}>End broadcast</button>
+                </>
+              ) : (
+                <button type="button" className="btn btn-neon" onClick={goLive} disabled={connecting || busy}>
+                  <Icon name="live" size={16} /> {connecting ? "Connecting…" : selected?.status === "LIVE" ? "Reconnect" : "Go live"}
+                </button>
+              )}
+            </div>
+          </section>
+
           <section className="panel">
-            <div className="panel-head"><h2>Live chat</h2><span className="muted small">{selected?.status === "LIVE" ? "Live" : "Replay/offline"}</span></div>
+            <div className="panel-head"><h2>Participants</h2><span className="muted small">{remoteParticipants.length}</span></div>
+            {remoteParticipants.length === 0 ? <p className="empty">No one is connected right now.</p> : (
+              <ul className="participant-list">
+                {remoteParticipants.map((participant) => (
+                  <li key={participant.identity}>
+                    <span className="participant-avatar"><Icon name="user" size={15} /></span>
+                    <div><strong>{participant.name}</strong><small>{participant.tracks > 0 ? `${participant.tracks} track${participant.tracks === 1 ? "" : "s"}` : "Watching"}</small></div>
+                    <div className="participant-actions">
+                      <button type="button" className="link-btn" onClick={() => moderateParticipant(participant, "mute")}>Mute</button>
+                      <button type="button" className="link-btn" onClick={() => moderateParticipant(participant, "unmute")}>Unmute</button>
+                      <button type="button" className="link-btn danger" onClick={() => moderateParticipant(participant, "remove")}>Remove</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="panel-head"><h2>Live chat</h2><span className="muted small">{selected?.status === "LIVE" ? "Live" : "Offline"}</span></div>
             {comments.length === 0 ? <p className="empty">No messages for this broadcast.</p> : (
               <ul className="chat-moderation">
                 {comments.map((comment) => (
@@ -2108,67 +2377,6 @@ function LiveStudioInner() {
         </aside>
       </div>
     </div>
-  );
-}
-
-function LocalCameraPreview() {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const [active, setActive] = useState(false);
-  const [error, setError] = useState("");
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [deviceId, setDeviceId] = useState("");
-
-  const stop = useCallback(() => {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    setActive(false);
-  }, []);
-
-  const start = async (id?: string) => {
-    setError("");
-    stop();
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: id ? { deviceId: { exact: id } } : true,
-        audio: true,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => undefined);
-      }
-      setActive(true);
-      const list = await navigator.mediaDevices.enumerateDevices();
-      setDevices(list.filter((device) => device.kind === "videoinput"));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Camera or microphone permission was denied.");
-    }
-  };
-
-  useEffect(() => () => stop(), [stop]);
-
-  return (
-    <section className="panel camera-panel">
-      <div className="panel-head"><h2>Local camera test</h2><span className={cx("pill", active ? "ok" : "warn")}>{active ? "Previewing" : "Off"}</span></div>
-      <div className="camera-frame">
-        <video ref={videoRef} muted playsInline />
-        {!active && <span className="camera-placeholder"><Icon name="live" size={26} /> Camera preview</span>}
-      </div>
-      {error && <p className="form-error">{error}</p>}
-      {devices.length > 1 && (
-        <label className="field">
-          <span>Camera</span>
-          <select value={deviceId} onChange={(event) => { setDeviceId(event.target.value); void start(event.target.value); }}>
-            <option value="">Default camera</option>
-            {devices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || "Camera"}</option>)}
-          </select>
-        </label>
-      )}
-      <div className="button-row">
-        {active ? <button type="button" className="btn danger" onClick={stop}>Stop preview</button> : <button type="button" className="btn btn-neon" onClick={() => start()}>Start local preview</button>}
-      </div>
-    </section>
   );
 }
 
@@ -2191,9 +2399,8 @@ export function AdminPage() {
 
 function AdminInner() {
   const { toast } = useApp();
-  const [tab, setTab] = useState<"overview" | "activity" | "contacts" | "users">("overview");
+  const [tab, setTab] = useState<"overview" | "contacts" | "users">("overview");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
-  const [activity, setActivity] = useState<ActivityRow[]>([]);
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2203,14 +2410,12 @@ function AdminInner() {
     setLoading(true);
     setError("");
     try {
-      const [overviewData, activityData, contactData, userData] = await Promise.all([
+      const [overviewData, contactData, userData] = await Promise.all([
         api<AdminOverview>("/api/admin/overview"),
-        api<{ items: ActivityRow[] }>("/api/admin/activity"),
         api<{ items: ContactRow[] }>("/api/admin/contacts"),
         api<{ items: UserRow[] }>("/api/admin/users"),
       ]);
       setOverview(overviewData);
-      setActivity(activityData.items);
       setContacts(contactData.items);
       setUsers(userData.items);
     } catch (caught) {
@@ -2235,12 +2440,12 @@ function AdminInner() {
 
   return (
     <div className="page studio-page">
-      <PageHead eyebrow="Owner only" title="Administration" subtitle="System health, activity log, contact messages and viewer accounts.">
+      <PageHead eyebrow="Owner only" title="Administration" subtitle="System health, contact messages and viewer accounts.">
         <button type="button" className="btn" onClick={load} disabled={loading}><Icon name="eye" size={16} /> Refresh</button>
       </PageHead>
 
       <div className="settings-tabs">
-        {([["overview", "Overview"], ["activity", "Activity log"], ["contacts", "Contact messages"], ["users", "Viewers"]] as const).map(([value, label]) => (
+        {([["overview", "Overview"], ["contacts", "Contact messages"], ["users", "Viewers"]] as const).map(([value, label]) => (
           <button key={value} type="button" className={cx(tab === value && "active")} onClick={() => setTab(value)}>
             {label}
             {value === "contacts" && overview && overview.contactUnread > 0 && <span className="badge">{overview.contactUnread}</span>}
@@ -2267,7 +2472,7 @@ function AdminInner() {
                 <li><span>Pooled database</span><span className={cx("pill", overview.system.database ? "ok" : "warn")}>{overview.system.database ? "Set" : "Missing"}</span></li>
                 <li><span>Direct database URL</span><span className={cx("pill", overview.system.unpooled ? "ok" : "warn")}>{overview.system.unpooled ? "Set" : "Missing"}</span></li>
                 <li><span>Session secret</span><span className={cx("pill", overview.system.auth ? "ok" : "warn")}>{overview.system.auth ? "Set" : "Missing"}</span></li>
-                  <li><span>Streaming provider</span><span className={cx("pill", overview.system.streaming ? "ok" : "warn")}>{overview.system.streaming ? "Configured" : "URL playback only"}</span></li>
+                <li><span>Live video (LiveKit)</span><span className={cx("pill", overview.system.streaming ? "ok" : "warn")}>{overview.system.streaming ? "Configured" : "Keys missing"}</span></li>
                 <li><span>Media storage</span><span className={cx("pill", overview.system.storage === "blob" ? "ok" : "warn")}>{overview.system.storage === "blob" ? "Vercel Blob" : "Local (dev)"}</span></li>
               </ul>
             </section>
@@ -2328,24 +2533,6 @@ function AdminInner() {
             </section>
           </div>
         </>
-      )}
-
-      {!loading && !error && tab === "activity" && (
-        <section className="panel">
-          <div className="panel-head"><h2>Activity log</h2><span className="muted small">Latest 200 owner actions</span></div>
-          {activity.length === 0 ? <p className="empty">No activity recorded yet.</p> : (
-            <ul className="activity-list">
-              {activity.map((row) => (
-                <li key={row.id}>
-                  <span className={cx("activity-dot", row.action.split(".")[0])} />
-                  <div><strong>{row.action.replaceAll(".", " · ")}</strong><small>{row.detail || "—"}</small></div>
-                  <small className="muted">{row.actorEmail || "system"}</small>
-                  <small className="muted">{fmtDateTime(row.createdAt)}</small>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
       )}
 
       {!loading && !error && tab === "contacts" && (

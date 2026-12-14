@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import type * as LiveKit from "livekit-client";
 import {
   api,
   cx,
@@ -1658,7 +1659,7 @@ export function GalleryPage() {
             <div className="ig-profile-actions">
               {user?.role === "OWNER" ? (
                 <>
-                  <Link href="/studio/settings" className="btn small">Edit profile</Link>
+                  <Link href="/settings" className="btn small">Edit profile</Link>
                   <Link href="/studio/upload" className="btn small btn-neon"><Icon name="upload" size={15} /> New post</Link>
                 </>
               ) : (
@@ -1827,10 +1828,165 @@ type LiveStream = {
   status: "OFFLINE" | "LIVE" | "ENDED";
   playbackUrl: string | null;
   embedUrl: string | null;
+  roomName?: string;
   startedAt: string | null;
   endedAt: string | null;
 };
 type LiveComment = { id: string; name: string; body: string; createdAt: string };
+
+type LiveTokenResponse = {
+  token: string;
+  serverUrl: string;
+  roomName: string;
+  identity: string;
+  name: string;
+  role: "host" | "viewer";
+  expiresIn: number;
+};
+
+function liveErrorMessage(caught: unknown): string {
+  const message = caught instanceof Error ? caught.message : String(caught || "");
+  if (/permission|notallowed|not allowed|denied/i.test(message)) {
+    return "Camera or microphone permission was blocked. Allow access in your browser and try again.";
+  }
+  if (/websocket|network|failed to fetch|connection|timeout|unreachable/i.test(message)) {
+    return "Could not reach the live video service. Check your internet connection and try again.";
+  }
+  return message || "The live video could not start.";
+}
+
+function LiveKitPlayer({ stream }: { stream: LiveStream }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioHostRef = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<"connecting" | "live" | "reconnecting" | "error">("connecting");
+  const [message, setMessage] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [needsGesture, setNeedsGesture] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let room: LiveKit.Room | null = null;
+    const audioElements: HTMLMediaElement[] = [];
+
+    const playVideo = () => {
+      const element = videoRef.current;
+      if (!element) return;
+      element.play().catch(() => setNeedsGesture(true));
+    };
+
+    async function connect() {
+      setStatus("connecting");
+      setMessage("");
+      setNeedsGesture(false);
+      try {
+        const token = await api<LiveTokenResponse>("/api/live/token", {
+          method: "POST",
+          body: JSON.stringify({ streamId: stream.id }),
+        });
+        if (cancelled) return;
+        const { Room, RoomEvent, Track } = await import("livekit-client");
+        if (cancelled) return;
+        room = new Room({ adaptiveStream: true, dynacast: true });
+        room.on(RoomEvent.TrackSubscribed, (track: LiveKit.RemoteTrack) => {
+          if (track.kind === Track.Kind.Video) {
+            if (videoRef.current) track.attach(videoRef.current);
+            playVideo();
+          } else if (track.kind === Track.Kind.Audio) {
+            const element = track.attach();
+            element.autoplay = true;
+            audioHostRef.current?.appendChild(element);
+            audioElements.push(element);
+            element.play().catch(() => setNeedsGesture(true));
+          }
+        });
+        room.on(RoomEvent.TrackUnsubscribed, (track: LiveKit.RemoteTrack) => {
+          track.detach().forEach((element) => element.remove());
+        });
+        room.on(RoomEvent.TrackPublished, () => playVideo());
+        room.on(RoomEvent.Reconnecting, () => setStatus("reconnecting"));
+        room.on(RoomEvent.Reconnected, () => setStatus("live"));
+        room.on(RoomEvent.Disconnected, () => {
+          if (!cancelled) {
+            setStatus("error");
+            setMessage("The broadcast ended or the connection was lost.");
+          }
+        });
+        await room.connect(token.serverUrl, token.token, { autoSubscribe: true });
+        if (cancelled) {
+          room.disconnect();
+          return;
+        }
+        setStatus("live");
+        // Tracks that were already published before this viewer arrived.
+        room.remoteParticipants.forEach((participant) => {
+          participant.trackPublications.forEach((publication) => {
+            const track = publication.track;
+            if (!track) return;
+            if (track.kind === Track.Kind.Video) {
+              if (videoRef.current) track.attach(videoRef.current);
+              playVideo();
+            } else if (track.kind === Track.Kind.Audio) {
+              const element = track.attach();
+              element.autoplay = true;
+              audioHostRef.current?.appendChild(element);
+              audioElements.push(element);
+              element.play().catch(() => setNeedsGesture(true));
+            }
+          });
+        });
+      } catch (caught) {
+        if (cancelled) return;
+        setStatus("error");
+        setMessage(liveErrorMessage(caught));
+      }
+    }
+
+    void connect();
+    return () => {
+      cancelled = true;
+      room?.disconnect();
+      audioElements.forEach((element) => element.remove());
+    };
+  }, [stream.id, stream.roomName, attempt]);
+
+  const retry = () => setAttempt((value) => value + 1);
+  const playNow = () => {
+    setNeedsGesture(false);
+    videoRef.current?.play().catch(() => setNeedsGesture(true));
+    audioHostRef.current?.querySelectorAll("audio").forEach((element) => {
+      (element as HTMLAudioElement).play().catch(() => setNeedsGesture(true));
+    });
+  };
+
+  return (
+    <div className="live-player lk-player">
+      <video ref={videoRef} controls playsInline autoPlay className={cx(status === "live" && "is-live")} />
+      <div ref={audioHostRef} className="lk-audio" aria-hidden="true" />
+      {status === "connecting" && (
+        <div className="lk-overlay"><span className="spinner" /><p>Connecting to the live broadcast…</p></div>
+      )}
+      {status === "reconnecting" && (
+        <div className="lk-overlay soft"><span className="live-dot on" /><p>Reconnecting… your place is being held.</p></div>
+      )}
+      {status === "error" && (
+        <div className="lk-overlay error">
+          <Icon name="close" size={22} />
+          <p>{message}</p>
+          <button type="button" className="btn" onClick={retry}>Try again</button>
+        </div>
+      )}
+      {status === "live" && needsGesture && (
+        <button type="button" className="btn btn-neon lk-sound" onClick={playNow}>
+          <Icon name="audio" size={16} /> Play sound
+        </button>
+      )}
+      <span className={cx("lk-badge", status === "live" && "on")}>
+        <span className={cx("live-dot", status === "live" && "on")} />
+        {status === "live" ? "Live" : status === "reconnecting" ? "Reconnecting" : status === "error" ? "Offline" : "Connecting"}
+      </span>
+    </div>
+  );
+}
 
 function embeddable(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -1913,9 +2069,11 @@ export function LivePage() {
         <div className="live-layout">
           <div className="live-main">
             <div className="live-player">
-              {embed ? (
+              {active.roomName ? (
+                <LiveKitPlayer key={`${active.id}-${active.roomName}`} stream={active} />
+              ) : embed ? (
                 <iframe src={embed} title={active.title} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen />
-              ) : active.playbackUrl ? (
+              ) : active.playbackUrl && /^https?:\/\//i.test(active.playbackUrl) ? (
                 <video src={active.playbackUrl} controls autoPlay playsInline />
               ) : (
                 <div className="player-placeholder">

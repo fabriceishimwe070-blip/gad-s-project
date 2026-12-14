@@ -16,6 +16,7 @@ import {
 export type SiteConfig = {
   storage: "blob" | "local";
   streamingConfigured: boolean;
+  livekitMissing: string[];
   maxUploadMb: number;
   site: { name?: string; ownerName?: string; tagline?: string };
   portfolioPublished: boolean;
@@ -184,6 +185,7 @@ export function useApp(): AppValue {
 const DEFAULT_CONFIG: SiteConfig = {
   storage: "local",
   streamingConfigured: false,
+  livekitMissing: ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
   maxUploadMb: 51200,
   site: { name: "GAD'S PROJECT", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
   portfolioPublished: false,

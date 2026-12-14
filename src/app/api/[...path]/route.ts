@@ -9,7 +9,9 @@ import { Prisma, MediaType, CommentStatus } from "@prisma/client";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { Readable } from "node:stream";
+import { AccessToken, RoomServiceClient, TrackType } from "livekit-server-sdk";
 import {
   prisma,
   CARD_SELECT,
@@ -95,6 +97,41 @@ async function releaseScheduled() {
 const MEDIA_READY: Prisma.ProductionWhereInput = {
   OR: [{ mediaUrl: { not: null } }, { thumbnailUrl: { not: null } }],
 };
+
+/* --------------------------------- LiveKit -------------------------------- */
+/*
+ * The LiveKit WebSocket URL is only ever handed to the LiveKit SDK. Opening it
+ * in a browser tab is what produces the "temporarily unavailable" page.
+ * Secrets stay on the server; clients receive short-lived, scoped JWTs.
+ */
+type LiveKitConfig = { url: string; httpUrl: string; apiKey: string; apiSecret: string; missing: string[] };
+
+function livekitConfig(): LiveKitConfig {
+  const url = (process.env.LIVEKIT_URL || process.env.STREAMING_PLAYBACK_URL || "").trim().replace(/\/+$/, "");
+  const apiKey = (process.env.LIVEKIT_API_KEY || "").trim();
+  const apiSecret = (process.env.LIVEKIT_API_SECRET || process.env.STREAMING_SERVICE_KEY || "").trim();
+  const missing: string[] = [];
+  if (!/^wss?:\/\//i.test(url)) missing.push("LIVEKIT_URL");
+  if (!apiKey) missing.push("LIVEKIT_API_KEY");
+  if (!apiSecret) missing.push("LIVEKIT_API_SECRET");
+  return { url, httpUrl: url.replace(/^ws/i, "http"), apiKey, apiSecret, missing };
+}
+
+function requireLiveKit(): LiveKitConfig {
+  const config = livekitConfig();
+  if (config.missing.length) {
+    fail(`Live video is not configured. Add ${config.missing.join(", ")} in Vercel → Settings → Environment Variables, then redeploy.`, 503);
+  }
+  return config;
+}
+
+function liveRoomName(streamId: string): string {
+  return `asyv-${streamId}`;
+}
+
+function roomService(config: LiveKitConfig): RoomServiceClient {
+  return new RoomServiceClient(config.httpUrl, config.apiKey, config.apiSecret);
+}
 
 function cardWhere(search: URLSearchParams, owner: boolean): Prisma.ProductionWhereInput {
   const where: Prisma.ProductionWhereInput = {};
@@ -277,8 +314,10 @@ async function homeData(user: SessionUser | null) {
   });
 }
 
-function portContent(row: { content: unknown; draftContent: unknown }): Record<string, unknown> {
-  const value = row.draftContent ?? row.content;
+function portContent(row: { content: unknown; draftContent: unknown }, preferDraft: boolean): Record<string, unknown> {
+  // Visitors must only ever see the published snapshot. The owner sees the
+  // draft so edits are not lost while working.
+  const value = preferDraft ? row.draftContent ?? row.content : row.content;
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
@@ -304,7 +343,7 @@ async function portfolioData(user: SessionUser | null) {
   });
   const ids = new Set<string>();
   for (const section of sections) {
-    const content = portContent(section);
+    const content = portContent(section, owner);
     if (Array.isArray(content.productionIds)) {
       for (const id of content.productionIds) if (typeof id === "string") ids.add(id);
     }
@@ -438,7 +477,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       unread,
       config: {
         storage: storageMode(),
-        streamingConfigured: Boolean(process.env.STREAMING_SERVICE_KEY || process.env.STREAMING_PLAYBACK_URL),
+        streamingConfigured: livekitConfig().missing.length === 0,
+        livekitMissing: livekitConfig().missing,
         maxUploadMb: uploadLimitMb(),
         site: site?.value || { name: "GAD'S PROJECT", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
         portfolioPublished: Boolean((portfolio?.value as Record<string, unknown> | null)?.published),
@@ -504,16 +544,44 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   if (method === "GET" && route === "portfolio") return portfolioData(user);
   if (method === "GET" && route === "live") {
     const streams = await prisma.liveStream.findMany({ orderBy: { createdAt: "desc" }, take: 12 });
-    const active = streams.find((stream) => stream.status === "LIVE") || null;
+    const withRoom = streams.map((stream) => ({ ...stream, roomName: liveRoomName(stream.id) }));
+    const active = withRoom.find((stream) => stream.status === "LIVE") || null;
     const comments = active
       ? await prisma.liveComment.findMany({ where: { liveStreamId: active.id, hidden: false }, orderBy: { createdAt: "desc" }, take: 60 })
       : [];
-    return json({ streams, active, comments: comments.reverse() });
+    return json({ streams: withRoom, active, comments: comments.reverse() });
   }
   if (method === "GET" && route === "live/comments") {
     const streamId = url.searchParams.get("streamId") || "";
     const rows = await prisma.liveComment.findMany({ where: { liveStreamId: streamId, hidden: false }, orderBy: { createdAt: "desc" }, take: 100 });
     return json({ items: rows.reverse() });
+  }
+  if (method === "GET" && route === "live/participants") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    const config = requireLiveKit();
+    const streamId = url.searchParams.get("streamId") || "";
+    const stream = await prisma.liveStream.findUnique({ where: { id: streamId }, select: { id: true, status: true } });
+    if (!stream) fail("Broadcast not found.", 404);
+    try {
+      const participants = await roomService(config).listParticipants(liveRoomName(stream.id));
+      return json({
+        items: participants
+          .map((participant) => ({
+            identity: participant.identity,
+            name: participant.name || participant.identity,
+            state: participant.state,
+            joinedAt: Number(participant.joinedAt) * 1000,
+            isPublisher: participant.isPublisher,
+            tracks: participant.tracks.filter((track) => track.type === TrackType.AUDIO || track.type === TrackType.VIDEO).length,
+          }))
+          .sort((a, b) => a.joinedAt - b.joinedAt),
+      });
+    } catch {
+      // The room is created the moment the host goes live, so an empty room
+      // before then is a normal state, not an error.
+      return json({ items: [] });
+    }
   }
   if (method === "GET" && route === "download") {
     const token = url.searchParams.get("token") || "";
@@ -893,19 +961,43 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   if (method === "POST" && route === "portfolio/publish") {
     const owner = await requireOwner();
     if (!owner) fail("Owner access required.", 403);
+    const body = await readJson<{ sections?: Array<{ id?: string; title?: string; content?: Record<string, unknown>; visible?: boolean }> }>(request);
+    const incoming = Array.isArray(body.sections)
+      ? body.sections.filter((item) => item && typeof item.id === "string")
+      : null;
     const [sections, setting] = await Promise.all([
       prisma.portfolioSection.findMany(),
       prisma.siteSetting.findUnique({ where: { key: "portfolio" } }),
     ]);
     const alreadyPublished = Boolean(setting?.value && typeof setting.value === "object" && (setting.value as Record<string, unknown>).published);
+    const patches = new Map<string, { title?: string; content?: Record<string, unknown>; visible?: boolean }>();
+    for (const item of incoming || []) {
+      const id = String(item.id);
+      if (!sections.some((section) => section.id === id)) continue;
+      patches.set(id, {
+        ...(typeof item.title === "string" ? { title: str(item.title, 120) } : {}),
+        ...(item.content && typeof item.content === "object" ? { content: item.content } : {}),
+        ...(typeof item.visible === "boolean" ? { visible: item.visible } : {}),
+      });
+    }
+    const effective = sections.map((section) => {
+      const patch = patches.get(section.id);
+      return {
+        ...section,
+        nextContent: patch?.content ?? section.draftContent ?? section.content,
+        nextVisible: patch?.visible ?? section.visible,
+        nextTitle: patch?.title ?? section.title,
+        patched: Boolean(patch),
+      };
+    });
     const visibleIds = new Set<string>();
     let changed = !alreadyPublished;
-    for (const section of sections) {
-      const nextContent = section.draftContent ?? section.content;
-      if (section.published !== section.visible) changed = true;
-      if (stableJson(nextContent) !== stableJson(section.content)) changed = true;
-      if (!section.visible) continue;
-      const content = nextContent as Record<string, unknown>;
+    for (const section of effective) {
+      if (section.published !== section.nextVisible) changed = true;
+      if (stableJson(section.nextContent) !== stableJson(section.content)) changed = true;
+      if (section.title !== section.nextTitle) changed = true;
+      if (!section.nextVisible) continue;
+      const content = section.nextContent as Record<string, unknown>;
       if (Array.isArray(content?.productionIds)) {
         for (const id of content.productionIds) if (typeof id === "string") visibleIds.add(id);
       }
@@ -920,10 +1012,18 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     // another activity entry or touch the database again.
     if (!changed) return json({ ok: true, changed: false });
     await prisma.$transaction([
-      ...sections.map((section) =>
+      ...effective.map((section) =>
         prisma.portfolioSection.update({
           where: { id: section.id },
-          data: { content: (section.draftContent ?? section.content) as object, published: section.visible },
+          data: {
+            content: section.nextContent as object,
+            // Keep the draft in sync so the editor and the public snapshot
+            // never disagree after a publish.
+            ...(section.patched && patches.get(section.id)?.content ? { draftContent: section.nextContent as object } : {}),
+            published: section.nextVisible,
+            ...(section.patched && patches.get(section.id)?.visible !== undefined ? { visible: section.nextVisible } : {}),
+            ...(section.patched && patches.get(section.id)?.title !== undefined ? { title: section.nextTitle } : {}),
+          },
         })
       ),
       prisma.siteSetting.upsert({ where: { key: "portfolio" }, update: { value: { published: true } }, create: { key: "portfolio", value: { published: true } } }),
@@ -1235,6 +1335,82 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   }
 
   /* ----------------------------------- live -------------------------------- */
+  if (method === "POST" && route === "live/token") {
+    if (!assertSameOrigin(request)) fail("Cross-origin live token requests are blocked.", 403);
+    const config = requireLiveKit();
+    const body = await readJson<{ streamId?: string }>(request);
+    const streamId = str(body.streamId, 40);
+    if (!streamId) fail("Choose a broadcast first.");
+    const stream = await prisma.liveStream.findUnique({ where: { id: streamId }, select: { id: true, status: true } });
+    if (!stream) fail("Broadcast not found.", 404);
+    const owner = await requireOwner();
+    const viewer = owner ? null : await requireViewer();
+    const isHost = Boolean(owner);
+    if (!isHost && stream.status !== "LIVE") fail("This broadcast is not live yet.", 409);
+    if (!rateLimit(`live-token:${viewer?.id || clientIp(request)}`, 20, 60_000)) {
+      fail("Too many connection attempts. Wait a moment and try again.", 429);
+    }
+    const roomName = liveRoomName(stream.id);
+    const identity = isHost
+      ? `host-${owner!.id}`
+      : viewer
+        ? `viewer-${viewer.id}`
+        : `guest-${crypto.randomUUID().slice(0, 12)}`;
+    const name = isHost
+      ? owner!.name || owner!.email.split("@")[0] || "Host"
+      : viewer
+        ? viewer.name || viewer.email.split("@")[0] || "Viewer"
+        : "Guest";
+    const token = new AccessToken(config.apiKey, config.apiSecret, { identity, name, ttl: "2h" });
+    token.addGrant({
+      roomJoin: true,
+      room: roomName,
+      canPublish: isHost,
+      canSubscribe: true,
+      canPublishData: isHost,
+    });
+    return json({
+      token: await token.toJwt(),
+      serverUrl: config.url,
+      roomName,
+      identity,
+      name,
+      role: isHost ? "host" : "viewer",
+      expiresIn: 7200,
+    });
+  }
+
+  if (method === "POST" && route === "live/participants") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    const config = requireLiveKit();
+    const body = await readJson<{ streamId?: string; identity?: string; action?: string }>(request);
+    const streamId = str(body.streamId, 40);
+    const identity = str(body.identity, 120);
+    const action = str(body.action, 20);
+    const stream = await prisma.liveStream.findUnique({ where: { id: streamId }, select: { id: true } });
+    if (!stream) fail("Broadcast not found.", 404);
+    if (!identity) fail("Choose a participant first.");
+    if (!["mute", "unmute", "remove"].includes(action)) fail("Unknown participant action.");
+    const service = roomService(config);
+    const room = liveRoomName(stream.id);
+    try {
+      if (action === "remove") {
+        await service.removeParticipant(room, identity);
+        return json({ ok: true });
+      }
+      const participants = await service.listParticipants(room);
+      const participant = participants.find((item) => item.identity === identity);
+      if (!participant) fail("That participant has already left.", 404);
+      const tracks = participant.tracks.filter((track) => track.type === TrackType.AUDIO || track.type === TrackType.VIDEO);
+      await Promise.all(tracks.map((track) => service.mutePublishedTrack(room, identity, track.sid, action === "mute")));
+      return json({ ok: true });
+    } catch (caught) {
+      if (caught instanceof HttpError) throw caught;
+      fail("The live room could not be updated. Check the LiveKit configuration and try again.", 502);
+    }
+  }
+
   if (method === "POST" && route === "live") {
     const owner = await requireOwner();
     if (!owner) fail("Owner access required.", 403);
@@ -1251,11 +1427,22 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         },
       });
       await notifyOwner("LIVESTREAM", "Live studio ready", `“${created.title}” was created but is not live yet.`, "/studio/live");
-      return json({ stream: created });
+      return json({ stream: { ...created, roomName: liveRoomName(created.id) } });
     }
     const existing = await prisma.liveStream.findUnique({ where: { id } });
     if (!existing) fail("Broadcast not found.", 404);
     if (action === "start") {
+      const config = requireLiveKit();
+      try {
+        await roomService(config).createRoom({
+          name: liveRoomName(existing.id),
+          emptyTimeout: 300,
+          departureTimeout: 20,
+          metadata: JSON.stringify({ title: str(body.title, 160) || existing.title }),
+        });
+      } catch {
+        // An existing room is fine; the host may reconnect to a live broadcast.
+      }
       const updated = await prisma.liveStream.update({
         where: { id },
         data: {
@@ -1269,15 +1456,19 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       });
       await notifyOwner("LIVESTREAM", "Broadcast started", updated.title, "/live");
       await logActivity("live.started", updated.title, owner);
-      return json({ stream: updated });
+      return json({ stream: { ...updated, roomName: liveRoomName(updated.id) } });
     }
     if (action === "end") {
       const updated = await prisma.liveStream.update({
         where: { id },
         data: { status: "ENDED", endedAt: new Date(), recordingUrl: str(body.recordingUrl, 1200) || existing.recordingUrl },
       });
+      const config = livekitConfig();
+      if (config.missing.length === 0) {
+        await roomService(config).deleteRoom(liveRoomName(updated.id)).catch(() => undefined);
+      }
       await logActivity("live.ended", updated.title, owner);
-      return json({ stream: updated });
+      return json({ stream: { ...updated, roomName: liveRoomName(updated.id) } });
     }
     if (action === "update") {
       const updated = await prisma.liveStream.update({
@@ -1289,7 +1480,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
           embedUrl: typeof body.embedUrl === "string" ? str(body.embedUrl, 1200) || null : existing.embedUrl,
         },
       });
-      return json({ stream: updated });
+      return json({ stream: { ...updated, roomName: liveRoomName(updated.id) } });
     }
     fail("Unknown live action.");
   }
@@ -1332,7 +1523,6 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       users,
       latestRequests,
       recentComments,
-      recentActivity,
       totals,
       categories,
     ] = await Promise.all([
@@ -1345,7 +1535,6 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       prisma.user.groupBy({ by: ["role"], _count: { _all: true } }),
       prisma.downloadRequest.findMany({ where: { status: "PENDING" }, orderBy: { requestedAt: "desc" }, take: 5, include: { production: { select: { title: true, slug: true, type: true, thumbnailUrl: true } } } }),
       prisma.comment.findMany({ orderBy: { createdAt: "desc" }, take: 6, include: { user: { select: { name: true } }, production: { select: { title: true, slug: true, type: true, thumbnailUrl: true } } } }),
-      prisma.activityLog.findMany({ orderBy: { createdAt: "desc" }, take: 10 }),
       prisma.production.aggregate({ _sum: { viewCount: true, likeCount: true, commentCount: true } }),
       prisma.production.groupBy({ by: ["category"], where: { status: "PUBLISHED" }, _count: { _all: true }, _sum: { viewCount: true }, orderBy: { _sum: { viewCount: "desc" } }, take: 10 }),
     ]);
@@ -1366,22 +1555,15 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       totals: { views: totals._sum.viewCount || 0, likes: totals._sum.likeCount || 0, comments: totals._sum.commentCount || 0 },
       latestRequests,
       recentComments,
-      recentActivity,
       categories: categories.map((row) => ({ category: row.category, productions: row._count._all, views: row._sum.viewCount || 0 })),
       system: {
         database: Boolean(process.env.DATABASE_URL),
         unpooled: Boolean(process.env.DATABASE_URL_UNPOOLED),
         storage: storageMode(),
-        streaming: Boolean(process.env.STREAMING_SERVICE_KEY || process.env.STREAMING_PLAYBACK_URL),
+        streaming: livekitConfig().missing.length === 0,
         auth: Boolean(process.env.AUTH_SECRET),
       },
     });
-  }
-
-  if (method === "GET" && route === "admin/activity") {
-    const owner = await requireOwner();
-    if (!owner) fail("Owner access required.", 403);
-    return json({ items: await prisma.activityLog.findMany({ orderBy: { createdAt: "desc" }, take: 200 }) });
   }
 
   if (method === "GET" && route === "admin/contacts") {
