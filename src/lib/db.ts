@@ -43,6 +43,10 @@ export type ThemeConfig = {
   accent: string;
   buttonBg: string;
   buttonText: string;
+  portfolioButtonBorder: string;
+  portfolioButtonFont: string;
+  portfolioHeadingFont: string;
+  portfolioBodyFont: string;
   glowColor: string;
   glowIntensity: number;
   radius: number;
@@ -61,6 +65,16 @@ export type ThemeConfig = {
   marqueeSpeed: number;
   marqueeBg: string;
   marqueeTextColor: string;
+  buttonRadius: number;
+  buttonStyle: "solid" | "outline" | "soft";
+  portfolioAnimations: boolean;
+  portfolioAnimationStyle: "fade" | "slide" | "zoom";
+  portfolioAnimationSpeed: "slow" | "normal" | "fast";
+  portfolioAnimationDirection: "up" | "down" | "left" | "right";
+  portfolioAnimationTrigger: "scroll" | "load";
+  portfolioAnimatedSections: string[];
+  portfolioAnimImages: boolean;
+  portfolioAnimVideos: boolean;
 };
 
 export const DEFAULT_THEME: ThemeConfig = {
@@ -79,6 +93,10 @@ export const DEFAULT_THEME: ThemeConfig = {
   accent: "#22d3ee",
   buttonBg: "#111111",
   buttonText: "#ffffff",
+  portfolioButtonBorder: "#22d3ee",
+  portfolioButtonFont: "'Inter', 'Segoe UI', Arial, sans-serif",
+  portfolioHeadingFont: "'Helvetica Neue', Arial, sans-serif",
+  portfolioBodyFont: "'Inter', 'Segoe UI', Arial, sans-serif",
   glowColor: "#22d3ee",
   glowIntensity: 0.55,
   radius: 14,
@@ -97,6 +115,16 @@ export const DEFAULT_THEME: ThemeConfig = {
   marqueeSpeed: 28,
   marqueeBg: "#050505",
   marqueeTextColor: "#d4d4d8",
+  buttonRadius: 9,
+  buttonStyle: "solid" as const,
+  portfolioAnimations: true,
+  portfolioAnimationStyle: "fade" as const,
+  portfolioAnimationSpeed: "normal" as const,
+  portfolioAnimationDirection: "up" as const,
+  portfolioAnimationTrigger: "scroll" as const,
+  portfolioAnimatedSections: [] as string[],
+  portfolioAnimImages: true,
+  portfolioAnimVideos: true,
 };
 
 const COLOR_RE = /^(#[0-9a-fA-F]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%]+\))$/;
@@ -150,6 +178,10 @@ export function normalizeTheme(input: unknown): ThemeConfig {
     accent: color(raw.accent, d.accent),
     buttonBg: color(raw.buttonBg, d.buttonBg),
     buttonText: color(raw.buttonText, d.buttonText),
+    portfolioButtonBorder: color(raw.portfolioButtonBorder, d.portfolioButtonBorder),
+    portfolioButtonFont: font(raw.portfolioButtonFont, d.portfolioButtonFont),
+    portfolioHeadingFont: font(raw.portfolioHeadingFont, d.portfolioHeadingFont),
+    portfolioBodyFont: font(raw.portfolioBodyFont, d.portfolioBodyFont),
     glowColor: color(raw.glowColor, d.glowColor),
     glowIntensity: num(raw.glowIntensity, d.glowIntensity, 0, 1),
     radius: num(raw.radius, d.radius, 0, 32),
@@ -168,6 +200,23 @@ export function normalizeTheme(input: unknown): ThemeConfig {
     marqueeSpeed: num(raw.marqueeSpeed, d.marqueeSpeed, 6, 120),
     marqueeBg: color(raw.marqueeBg, d.marqueeBg),
     marqueeTextColor: color(raw.marqueeTextColor, d.marqueeTextColor),
+    buttonRadius: num(raw.buttonRadius, d.buttonRadius, 0, 40),
+    buttonStyle: raw.buttonStyle === "outline" || raw.buttonStyle === "soft" ? raw.buttonStyle : "solid",
+    portfolioAnimations: bool(raw.portfolioAnimations, d.portfolioAnimations),
+    portfolioAnimationStyle:
+      raw.portfolioAnimationStyle === "slide" || raw.portfolioAnimationStyle === "zoom" ? raw.portfolioAnimationStyle : "fade",
+    portfolioAnimationSpeed:
+      raw.portfolioAnimationSpeed === "slow" || raw.portfolioAnimationSpeed === "fast" ? raw.portfolioAnimationSpeed : "normal",
+    portfolioAnimationDirection:
+      raw.portfolioAnimationDirection === "down" || raw.portfolioAnimationDirection === "left" || raw.portfolioAnimationDirection === "right"
+        ? raw.portfolioAnimationDirection
+        : "up",
+    portfolioAnimationTrigger: raw.portfolioAnimationTrigger === "load" ? "load" : "scroll",
+    portfolioAnimatedSections: Array.isArray(raw.portfolioAnimatedSections)
+      ? raw.portfolioAnimatedSections.filter((value): value is string => typeof value === "string").slice(0, 40)
+      : [],
+    portfolioAnimImages: bool(raw.portfolioAnimImages, d.portfolioAnimImages),
+    portfolioAnimVideos: bool(raw.portfolioAnimVideos, d.portfolioAnimVideos),
   };
 }
 

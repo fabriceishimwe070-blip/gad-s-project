@@ -7,6 +7,7 @@ import {
   api,
   cx,
   fmtDate,
+  googleFontUrlFor,
   type NotificationItem,
   type Production,
   type ThemeConfig,
@@ -38,6 +39,10 @@ export const FALLBACK_THEME: ThemeConfig = {
   accent: "#1FDCC4",
   buttonBg: "#151922",
   buttonText: "#FFFFFF",
+  portfolioButtonBorder: "#1FDCC4",
+  portfolioButtonFont: "'Inter', 'Segoe UI', Arial, sans-serif",
+  portfolioHeadingFont: "'Helvetica Neue', Arial, sans-serif",
+  portfolioBodyFont: "'Inter', 'Segoe UI', Arial, sans-serif",
   glowColor: "#1FDCC4",
   glowIntensity: 0.55,
   radius: 14,
@@ -56,6 +61,16 @@ export const FALLBACK_THEME: ThemeConfig = {
   marqueeSpeed: 28,
   marqueeBg: "#050505",
   marqueeTextColor: "#d4d4d8",
+  buttonRadius: 9,
+  buttonStyle: "solid",
+  portfolioAnimations: true,
+  portfolioAnimationStyle: "fade",
+  portfolioAnimationSpeed: "normal",
+  portfolioAnimationDirection: "up",
+  portfolioAnimationTrigger: "scroll",
+  portfolioAnimatedSections: [],
+  portfolioAnimImages: true,
+  portfolioAnimVideos: true,
 };
 
 type Toast = { id: number; message: string; tone: "info" | "success" | "error" };
@@ -222,6 +237,21 @@ function applyThemeVars(theme: ThemeConfig, preference: ColorMode = "auto") {
     "--radius": `${active.radius}px`,
     "--font-heading": active.fontHeading,
     "--font-body": active.fontBody,
+    // Portfolio-only controls: the owner's saved values are not overridden by
+    // the light/dark reference palettes.
+    "--pf-button-bg": theme.buttonBg,
+    "--pf-button-text": theme.buttonText,
+    "--pf-button-border": theme.portfolioButtonBorder || theme.accent,
+    "--pf-button-radius": `${theme.buttonRadius}px`,
+    "--pf-button-font": theme.portfolioButtonFont || active.fontBody,
+    "--pf-heading-font": theme.portfolioHeadingFont || active.fontHeading,
+    "--pf-body-font": theme.portfolioBodyFont || active.fontBody,
+    "--pf-anim-duration":
+      theme.portfolioAnimationSpeed === "slow" ? "1.1s" : theme.portfolioAnimationSpeed === "fast" ? "0.4s" : "0.7s",
+    "--pf-anim-x":
+      theme.portfolioAnimationDirection === "left" ? "-34px" : theme.portfolioAnimationDirection === "right" ? "34px" : "0px",
+    "--pf-anim-y":
+      theme.portfolioAnimationDirection === "down" ? "-34px" : theme.portfolioAnimationDirection === "up" ? "34px" : "0px",
   };
   for (const [key, value] of Object.entries(vars)) root.style.setProperty(key, value);
   root.dataset.mode = mode;
@@ -321,6 +351,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     applyThemeVars(theme, mode);
   }, [theme, mode]);
+
+  // Load only the fonts the owner actually selected for the portfolio.
+  useEffect(() => {
+    const stacks = [theme.portfolioButtonFont, theme.portfolioHeadingFont, theme.portfolioBodyFont];
+    const loaded = new Set(
+      Array.from(document.querySelectorAll<HTMLLinkElement>("link[data-pf-font]"))
+        .map((link) => link.href)
+    );
+    for (const stack of stacks) {
+      const href = googleFontUrlFor(stack);
+      if (!href || loaded.has(href)) continue;
+      loaded.add(href);
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = href;
+      link.dataset.pfFont = "true";
+      document.head.appendChild(link);
+    }
+  }, [theme.portfolioButtonFont, theme.portfolioHeadingFont, theme.portfolioBodyFont]);
 
   // Keep the palette moving with the clock while auto mode is active.
   useEffect(() => {
@@ -548,10 +597,10 @@ export function Icon({ name, size = 20, className }: { name: keyof typeof ICONS 
 const NAV = [
   { href: "/", label: "Portfolio", icon: "portfolio" },
   { href: "/home", label: "Productions", icon: "home" },
-  { href: "/shorts", label: "Shorts", icon: "highlights" },
-  { href: "/videos", label: "Long videos", icon: "video" },
+  { href: "/shorts", label: "Highlights videos", icon: "highlights" },
+  { href: "/videos", label: "Creative videos", icon: "video" },
   { href: "/images", label: "Images", icon: "image" },
-  { href: "/documentaries", label: "Documentaries", icon: "documentary" },
+  { href: "/documentaries", label: "Documentary videos", icon: "documentary" },
   { href: "/library", label: "Library", icon: "library" },
 ];
 
@@ -688,7 +737,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
     return (
       <>
         <div className="portfolio-landing">
-          <header className="portfolio-topbar">
+          <header className="portfolio-topbar" data-pf-button-style={app.theme.buttonStyle}>
             <Link href="/" className="brand portfolio-brand" aria-label="GAD'S PORTFOLIO home">
               <span className="brand-mark">G</span>
               <span className="brand-text">

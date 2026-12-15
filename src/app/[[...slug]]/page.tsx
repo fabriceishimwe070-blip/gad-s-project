@@ -57,7 +57,7 @@ function RouteView() {
     case "videos":
       return <VideosPage />;
     case "documentaries":
-      return <SectionListPage type="DOCUMENTARY" title="Documentaries" subtitle="Long-form documentary films." documentary />;
+      return <SectionListPage type="DOCUMENTARY" title="Documentary videos" subtitle="Long-form documentary films." documentary />;
     case "images":
       return <GalleryPage />;
     case "following":

@@ -34,6 +34,17 @@
   --topbar-height: 64px;
   --max-width: 1560px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Owner-controlled portfolio buttons and motion (overwritten at runtime). */
+  --pf-button-bg: #151922;
+  --pf-button-text: #ffffff;
+  --pf-button-border: #1FDCC4;
+  --pf-button-radius: 9px;
+  --pf-button-font: "Inter", "Segoe UI", Arial, sans-serif;
+  --pf-heading-font: "Helvetica Neue", Arial, sans-serif;
+  --pf-body-font: "Inter", "Segoe UI", Arial, sans-serif;
+  --pf-anim-duration: 0.7s;
+  --pf-anim-x: 0px;
+  --pf-anim-y: 34px;
 }
 
 html {
@@ -569,6 +580,66 @@ button-row.center { justify-content: center; }
   box-shadow: 0 8px 28px color-mix(in srgb, var(--glow) 28%, transparent);
 }
 .btn-neon:hover { color: var(--accent-text, #031014); box-shadow: 0 10px 34px color-mix(in srgb, var(--glow) 46%, transparent); }
+
+/* Portfolio typography and buttons follow the owner's saved choices. These
+   rules are scoped to the public portfolio so the studio UI keeps its identity. */
+.portfolio,
+.portfolio-main {
+  font-family: var(--pf-body-font);
+}
+.portfolio h1,
+.portfolio h2,
+.portfolio h3,
+.portfolio h4,
+.portfolio h5,
+.portfolio h6,
+.portfolio .hero-title,
+.portfolio .eyebrow,
+.portfolio-brand .brand-text strong,
+.portfolio-brand .brand-text small {
+  font-family: var(--pf-heading-font);
+}
+.portfolio .btn,
+.portfolio-topbar .btn,
+.portfolio-button-preview .btn,
+.portfolio-font-preview .btn {
+  border-radius: var(--pf-button-radius);
+  background: var(--pf-button-bg);
+  color: var(--pf-button-text);
+  border-color: var(--pf-button-border);
+  font-family: var(--pf-button-font);
+}
+.portfolio .btn-neon,
+.portfolio-topbar .btn-neon,
+.portfolio-button-preview .btn-neon,
+.portfolio-font-preview .btn-neon {
+  background: var(--pf-button-bg);
+  color: var(--pf-button-text);
+  border-color: var(--pf-button-border);
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--pf-button-border) 30%, transparent);
+}
+.portfolio[data-pf-button-style="outline"] .btn,
+.portfolio-topbar[data-pf-button-style="outline"] .btn,
+.portfolio-button-preview[data-pf-button-style="outline"] .btn,
+.portfolio-font-preview[data-pf-button-style="outline"] .btn {
+  background: transparent;
+  color: var(--pf-button-text);
+  border-width: 1.5px;
+}
+.portfolio[data-pf-button-style="soft"] .btn,
+.portfolio-topbar[data-pf-button-style="soft"] .btn,
+.portfolio-button-preview[data-pf-button-style="soft"] .btn,
+.portfolio-font-preview[data-pf-button-style="soft"] .btn {
+  background: color-mix(in srgb, var(--pf-button-border) 16%, var(--pf-button-bg));
+  color: var(--pf-button-text);
+}
+.portfolio .btn:hover,
+.portfolio-topbar .btn:hover,
+.portfolio-button-preview .btn:hover,
+.portfolio-font-preview .btn:hover {
+  border-color: color-mix(in srgb, var(--pf-button-border) 70%, var(--pf-button-text));
+  filter: brightness(1.08);
+}
 .btn.small { padding: 7px 12px; font-size: 0.78rem; }
 .btn.danger { color: #fca5a5; border-color: color-mix(in srgb, #ef4444 35%, var(--border)); background: color-mix(in srgb, #ef4444 8%, var(--button-bg)); }
 .btn.danger:hover { background: color-mix(in srgb, #ef4444 18%, var(--button-bg)); color: #fecaca; }
@@ -1289,6 +1360,31 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 3px; }
   overflow: hidden;
 }
 .player video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+.player-buffering {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.player-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: pf-spin 0.8s linear infinite;
+}
+@keyframes pf-spin { to { transform: rotate(360deg); } }
 .player-placeholder {
   display: flex;
   flex-direction: column;
@@ -2245,6 +2341,39 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
 .marquee-preview img { height: 18px; width: auto; border-radius: 3px; }
 .marquee-preview strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
 .settings-inline { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 14px; }
+.section-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 6px 14px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.section-choice-grid .toggle-row { margin: 0; }
+.portfolio-button-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(circle at 86% 0%, color-mix(in srgb, var(--pf-button-border) 12%, transparent), transparent 55%),
+    var(--bg);
+}
+.portfolio-font-preview {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.portfolio-font-preview h3 { margin: 0; font-family: var(--pf-heading-font); font-size: 1.1rem; }
+.portfolio-font-preview p { margin: 0; font-family: var(--pf-body-font); color: var(--muted); font-size: 0.86rem; }
+.portfolio-font-preview .btn { justify-self: start; font-family: var(--pf-button-font); }
 .marquee-settings-preview { height: 42px; border: 1px solid var(--border); border-radius: 8px; }
 .marquee-settings-preview .marquee-track { animation-duration: var(--mq-speed); }
 .trail-preview { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 26px 0 6px; }
@@ -2353,6 +2482,40 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
    ========================================================================== */
 
 .portfolio { width: 100%; }
+
+/* Owner-controlled portfolio motion: fade / slide / zoom reveals.
+   Elements are revealed once, then the marker is removed so existing hover
+   effects and transitions keep working exactly as before. */
+.portfolio [data-pf-reveal] {
+  opacity: 0;
+  transform: translate3d(var(--pf-anim-x), var(--pf-anim-y), 0);
+  transition: opacity var(--pf-anim-duration) var(--ease), transform var(--pf-anim-duration) var(--ease);
+  will-change: opacity, transform;
+}
+.portfolio[data-pf-anim="fade"] [data-pf-reveal] { --pf-anim-x: 0px; --pf-anim-y: 0px; }
+.portfolio[data-pf-anim="zoom"] [data-pf-reveal] { transform: scale(0.94); }
+.portfolio [data-pf-reveal].pf-visible { opacity: 1; transform: none; }
+
+@keyframes pf-media-in {
+  from { opacity: 0.35; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+.portfolio[data-pf-images] .portfolio-page-body .card-thumb.image-thumb img,
+.portfolio[data-pf-images] .portfolio-page-body .portfolio-card img {
+  animation: pf-media-in var(--pf-anim-duration) var(--ease);
+}
+.portfolio[data-pf-videos] .portfolio-page-body .card-thumb video {
+  animation: pf-media-in var(--pf-anim-duration) var(--ease) 80ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portfolio [data-pf-reveal] { opacity: 1 !important; transform: none !important; transition: none !important; }
+  .portfolio [data-pf-reveal] *,
+  .portfolio *,
+  .portfolio *::before,
+  .portfolio *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
 .svg-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .portfolio-hero {
   display: grid;
@@ -2707,9 +2870,10 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
 
 .portfolio-contact { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 54px); align-items: start; }
 .portfolio-contact h3 { font-size: 1.4rem; }
-.contact-methods { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
-.contact-methods a { display: inline-flex; align-items: center; gap: 9px; font-size: 0.86rem; color: var(--muted); }
-.contact-methods a:hover { color: var(--accent); }
+.contact-methods { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.contact-methods a.btn { justify-content: flex-start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; font-size: 0.82rem; }
+.contact-methods a.btn svg { flex: none; }
+.contact-methods a.btn:hover { color: var(--pf-button-text); }
 .contact-form { padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-bg); }
 .portfolio-signoff {
   display: flex;

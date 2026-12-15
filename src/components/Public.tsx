@@ -229,38 +229,118 @@ function useSentinel(load: () => void, enabled = true) {
 /* -------------------------------------------------------------------------- */
 
 const PREVIEW_RATE = 1.5;
+const MAX_PREVIEW_STREAMS = 3;
+const PREVIEW_SLOT_EVENT = "gad-preview-slot-free";
+const activePreviewVideos = new Set<HTMLVideoElement>();
+
+function claimPreviewSlot(video: HTMLVideoElement): boolean {
+  if (activePreviewVideos.has(video)) return true;
+  if (activePreviewVideos.size >= MAX_PREVIEW_STREAMS) return false;
+  activePreviewVideos.add(video);
+  return true;
+}
+
+function releasePreviewSlot(video: HTMLVideoElement): void {
+  if (!activePreviewVideos.delete(video)) return;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(PREVIEW_SLOT_EVENT));
+}
+
+/** Retry playback briefly while a visible video is still buffering. */
+function resilientPlay(video: HTMLVideoElement, onResult?: (ok: boolean) => void): void {
+  if (!video.isConnected) return;
+  if (video.readyState < 2) {
+    const onReady = () => {
+      video.removeEventListener("canplay", onReady);
+      resilientPlay(video, onResult);
+    };
+    video.addEventListener("canplay", onReady);
+    video.load();
+    return;
+  }
+  let attempts = 0;
+  const attempt = () => {
+    if (!video.isConnected) return;
+    void video.play().then(() => onResult?.(true)).catch(() => {
+      if (attempts++ < 4) window.setTimeout(attempt, 350 * attempts);
+      else onResult?.(false);
+    });
+  };
+  attempt();
+}
 
 function PreviewThumb({ production, vertical, autoplay = false }: { production: Item; vertical?: boolean; autoplay?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   const isVideo = ["VIDEO", "DOCUMENTARY", "HIGHLIGHT"].includes(production.type);
   const poster = production.thumbnailUrl || undefined;
   const src = production.mediaUrl || undefined;
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const video = ref.current;
-    if (!autoplay || !video || !isVideo || !src) return;
+    if (!autoplay || !video || !isVideo || !src || failed) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    let visible = false;
+    let stopped = false;
+    let retryTimer = 0;
+    let attempts = 0;
+
     video.muted = true;
     video.loop = true;
     video.playbackRate = PREVIEW_RATE;
+
     const start = () => {
+      if (stopped || !visible || video.readyState < 2) return;
+      if (!claimPreviewSlot(video)) return;
       video.playbackRate = PREVIEW_RATE;
-      void video.play().catch(() => undefined);
+      void video.play().then(() => {
+        attempts = 0;
+      }).catch(() => {
+        releasePreviewSlot(video);
+        if (!stopped && visible && attempts++ < 5) retryTimer = window.setTimeout(start, 400 * attempts);
+      });
     };
+    const stop = () => {
+      window.clearTimeout(retryTimer);
+      video.pause();
+      releasePreviewSlot(video);
+    };
+    const onCanPlay = () => start();
+    const onError = () => {
+      stop();
+      setFailed(true);
+    };
+    const onSlotFree = () => start();
+
+    video.addEventListener("canplay", onCanPlay);
+    video.addEventListener("error", onError);
+    window.addEventListener(PREVIEW_SLOT_EVENT, onSlotFree);
+
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.35) start();
-        else video.pause();
+        visible = entry.isIntersecting && entry.intersectionRatio >= 0.35;
+        if (visible) {
+          video.preload = "auto";
+          start();
+        } else {
+          stop();
+        }
       },
-      { threshold: [0, 0.35, 0.75, 1] }
+      { threshold: [0, 0.35, 0.75, 1], rootMargin: "120px" }
     );
     observer.observe(video);
+
     return () => {
+      stopped = true;
+      window.clearTimeout(retryTimer);
       observer.disconnect();
-      video.pause();
+      video.removeEventListener("canplay", onCanPlay);
+      video.removeEventListener("error", onError);
+      window.removeEventListener(PREVIEW_SLOT_EVENT, onSlotFree);
+      stop();
     };
-  }, [isVideo, src, autoplay]);
+  }, [isVideo, src, autoplay, failed]);
 
   if (production.type === "IMAGE") {
     const image = production.thumbnailUrl || production.mediaUrl;
@@ -272,10 +352,9 @@ function PreviewThumb({ production, vertical, autoplay = false }: { production: 
     );
   }
 
-
   return (
     <div className={cx("card-thumb", vertical && "vertical")}>
-      {isVideo && src ? (
+      {isVideo && src && !failed ? (
         <video ref={ref} src={src} poster={poster} muted loop playsInline preload={autoplay ? "metadata" : "none"} aria-hidden="true" />
       ) : poster ? (
         <img src={poster} alt={production.title} loading="lazy" />
@@ -300,7 +379,7 @@ export function ProductionCard({ production, autoplay = false, vertical = false 
           <p className="owner-line">GAD'S PORTFOLIO</p>
           <p className="meta-line">
             {fmtCount(production.viewCount)} views · {fmtDate(production.publishedAt)}
-            {production.docLength ? ` · ${production.docLength === "LONG" ? "Long" : "Short"}` : ""}
+            {production.docLength ? ` · ${production.docLength === "LONG" ? "Creative" : "Highlight"}` : ""}
           </p>
           <span className="category-chip">{production.category}</span>
         </div>
@@ -386,8 +465,8 @@ export function HomePage() {
     <div className="page home-page">
       <div className="home-chips">
         <Link href="/" className="chip active">All</Link>
-        <Link href="/shorts" className="chip"><Icon name="highlights" size={14} /> Shorts</Link>
-        <Link href="/videos" className="chip">Long videos</Link>
+        <Link href="/shorts" className="chip"><Icon name="highlights" size={14} /> Highlights videos</Link>
+        <Link href="/videos" className="chip">Creative videos</Link>
         <Link href="/images" className="chip">Images</Link>
         <Link href="/images?collection=Fashion" className="chip">Fashion</Link>
         <Link href="/images?collection=Commercial" className="chip">Commercial</Link>
@@ -399,7 +478,7 @@ export function HomePage() {
           <h1>Recommended</h1>
           <p className="muted small">Latest uploads from GAD'S PORTFOLIO</p>
         </div>
-        <div className="home-sort" role="tablist" aria-label="Sort long videos">
+        <div className="home-sort" role="tablist" aria-label="Sort creative videos">
           {HOME_SORTS.map((option) => (
             <button
               key={option.key}
@@ -416,7 +495,7 @@ export function HomePage() {
       </div>
 
       {/* Shorts are intentionally excluded: type=VIDEO,DOCUMENTARY + docLength=LONG. */}
-      <InfiniteGrid base={`${LONG_FEED}&sort=${sort}`} empty="No long videos published yet." />
+      <InfiniteGrid base={`${LONG_FEED}&sort=${sort}`} empty="No creative videos published yet." />
     </div>
   );
 }
@@ -470,8 +549,8 @@ export function VideosPage() {
     <div className="page">
       <header className="page-head">
         <div>
-          <span className="eyebrow">Long form</span>
-          <h1>Long videos</h1>
+          <span className="eyebrow">Creative work</span>
+          <h1>Creative videos</h1>
         </div>
         <div className="head-tools">
           <select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort videos">
@@ -482,13 +561,13 @@ export function VideosPage() {
           </select>
         </div>
       </header>
-      <InfiniteGrid base={base} empty="No long videos published yet." />
+      <InfiniteGrid base={base} empty="No creative videos published yet." />
     </div>
   );
 }
 
 export function ShortsPage() {
-  return <ShortsFeed scope="ALL" title="Shorts" />;
+  return <ShortsFeed scope="ALL" title="Highlights videos" />;
 }
 
 export function SearchPage() {
@@ -539,8 +618,8 @@ export function SearchPage() {
         <select value={type} onChange={(event) => setType(event.target.value)} aria-label="Filter by type">
           <option value="ALL">All types</option>
           <option value="VIDEO">Videos</option>
-          <option value="DOCUMENTARY">Documentaries</option>
-          <option value="HIGHLIGHT">Highlights</option>
+          <option value="DOCUMENTARY">Documentary videos</option>
+          <option value="HIGHLIGHT">Highlights videos</option>
           <option value="IMAGE">Images</option>
         </select>
         <select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter by category">
@@ -853,6 +932,7 @@ function VideoPlayer({ production }: { production: Detail }) {
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(production.duration || 0);
   const [paused, setPaused] = useState(true);
+  const [buffering, setBuffering] = useState(false);
   const [muted, setMuted] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<HTMLDivElement>(null);
@@ -871,6 +951,7 @@ function VideoPlayer({ production }: { production: Detail }) {
     tracked.current = false;
     setPartIndex(0);
     setTime(0);
+    setBuffering(false);
   }, [production.id]);
 
   const togglePlay = useCallback(() => {
@@ -977,10 +1058,14 @@ function VideoPlayer({ production }: { production: Detail }) {
             ref={videoRef}
             controls
             playsInline
-            preload="metadata"
+            preload="auto"
             poster={poster}
-            onPlay={() => { setPaused(false); trackView(); }}
+            onPlay={() => { setPaused(false); setBuffering(false); trackView(); }}
             onPause={() => setPaused(true)}
+            onWaiting={() => setBuffering(true)}
+            onPlaying={() => setBuffering(false)}
+            onCanPlay={() => setBuffering(false)}
+            onError={() => setBuffering(false)}
             onVolumeChange={(event) => setMuted(event.currentTarget.muted)}
             onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
             onLoadedMetadata={(event) => {
@@ -996,6 +1081,11 @@ function VideoPlayer({ production }: { production: Detail }) {
           <div className="player-placeholder">
             <Icon name="video" size={36} />
             <p>No video file has been attached to this production yet.</p>
+          </div>
+        )}
+        {src && buffering && (
+          <div className="player-buffering" role="status" aria-live="polite">
+            <span className="player-spinner" /> Buffering… your video will continue automatically.
           </div>
         )}
       </div>
@@ -1101,12 +1191,12 @@ export function WatchPage({ id }: { id: string }) {
   const production = data.production;
   const section =
     production.type === "DOCUMENTARY"
-      ? { href: "/documentaries", label: "Documentaries" }
+      ? { href: "/documentaries", label: "Documentary videos" }
       : production.type === "HIGHLIGHT"
-        ? { href: "/shorts", label: "Shorts" }
+        ? { href: "/shorts", label: "Highlights videos" }
         : production.type === "IMAGE"
           ? { href: "/images", label: "Images" }
-          : { href: "/videos", label: "Videos" };
+          : { href: "/videos", label: "Creative videos" };
   const description = production.description || "No description has been added.";
   const longDescription = description.length > 180;
   const playableParts = production.parts.filter((part) => part.mediaUrl).length;
@@ -1295,8 +1385,9 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
     if (!video) return;
     if (active) {
       video.currentTime = 0;
+      video.preload = "auto";
       setProgress(0);
-      void video.play().then(() => setPaused(false)).catch(() => setPaused(true));
+      resilientPlay(video, (ok) => setPaused(!ok));
     } else {
       video.pause();
     }
@@ -1431,22 +1522,22 @@ function ShortsFeed({ scope, title }: { scope: "ALL" | "HIGHLIGHT"; title: strin
           <ShortItem key={item.id} production={item} index={index} active={index === active} onActive={activate} />
         ))}
         <div ref={sentinel} className="shorts-sentinel">
-          {loading && <Loading label="Loading shorts…" />}
+          {loading && <Loading label="Loading highlights…" />}
           {error && !items.length && <ErrorState message={error} retry={load} />}
           {done && items.length > 0 && <p className="muted small">End of feed</p>}
-          {!loading && !done && items.length > 0 && <button type="button" className="btn" onClick={load}>More shorts</button>}
+          {!loading && !done && items.length > 0 && <button type="button" className="btn" onClick={load}>More highlights</button>}
         </div>
       </div>
 
       {!loading && !error && items.length === 0 && (
-        <div className="shorts-empty"><EmptyState title="No shorts published yet." /></div>
+        <div className="shorts-empty"><EmptyState title="No highlights published yet." /></div>
       )}
     </div>
   );
 }
 
 export function HighlightsPage() {
-  return <ShortsFeed scope="HIGHLIGHT" title="Highlights" />;
+  return <ShortsFeed scope="HIGHLIGHT" title="Highlights videos" />;
 }
 
 /* -------------------------------------------------------------------------- */

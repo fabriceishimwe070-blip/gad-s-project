@@ -8,6 +8,82 @@ export type PublishStatus = "DRAFT" | "PUBLISHED" | "SCHEDULED" | "ARCHIVED";
 export type ProcessingStatus = "PENDING" | "PROCESSING" | "READY" | "FAILED";
 export type RequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED";
 
+/** A Google-Docs-style font picker. `google` fonts are loaded on demand. */
+export const PORTFOLIO_FONT_OPTIONS = [
+  { label: "Inter", stack: "'Inter', 'Segoe UI', Arial, sans-serif", google: true },
+  { label: "Roboto", stack: "'Roboto', Arial, sans-serif", google: true },
+  { label: "Open Sans", stack: "'Open Sans', Arial, sans-serif", google: true },
+  { label: "Lato", stack: "'Lato', Arial, sans-serif", google: true },
+  { label: "Montserrat", stack: "'Montserrat', Arial, sans-serif", google: true },
+  { label: "Source Sans 3", stack: "'Source Sans 3', Arial, sans-serif", google: true },
+  { label: "Noto Sans", stack: "'Noto Sans', Arial, sans-serif", google: true },
+  { label: "DM Sans", stack: "'DM Sans', Arial, sans-serif", google: true },
+  { label: "Manrope", stack: "'Manrope', Arial, sans-serif", google: true },
+  { label: "Outfit", stack: "'Outfit', Arial, sans-serif", google: true },
+  { label: "Work Sans", stack: "'Work Sans', Arial, sans-serif", google: true },
+  { label: "Rubik", stack: "'Rubik', Arial, sans-serif", google: true },
+  { label: "Nunito", stack: "'Nunito', Arial, sans-serif", google: true },
+  { label: "Poppins", stack: "'Poppins', Arial, sans-serif", google: true },
+  { label: "Raleway", stack: "'Raleway', Arial, sans-serif", google: true },
+  { label: "Ubuntu", stack: "'Ubuntu', Arial, sans-serif", google: true },
+  { label: "Cantarell", stack: "'Cantarell', Arial, sans-serif", google: true },
+  { label: "Arial", stack: "Arial, Helvetica, sans-serif", google: false },
+  { label: "Arial Black", stack: "'Arial Black', Arial, sans-serif", google: false },
+  { label: "Helvetica Neue", stack: "'Helvetica Neue', Arial, sans-serif", google: false },
+  { label: "Verdana", stack: "Verdana, Geneva, sans-serif", google: false },
+  { label: "Tahoma", stack: "Tahoma, Geneva, sans-serif", google: false },
+  { label: "Trebuchet MS", stack: "'Trebuchet MS', Arial, sans-serif", google: false },
+  { label: "Calibri", stack: "Calibri, Arial, sans-serif", google: false },
+  { label: "Cambria", stack: "Cambria, Georgia, serif", google: false },
+  { label: "Garamond", stack: "Garamond, Georgia, serif", google: false },
+  { label: "Book Antiqua", stack: "'Book Antiqua', Palatino, serif", google: false },
+  { label: "Palatino Linotype", stack: "'Palatino Linotype', Palatino, serif", google: false },
+  { label: "Georgia", stack: "Georgia, 'Times New Roman', serif", google: false },
+  { label: "Times New Roman", stack: "'Times New Roman', Times, serif", google: false },
+  { label: "Playfair Display", stack: "'Playfair Display', Georgia, serif", google: true },
+  { label: "Merriweather", stack: "'Merriweather', Georgia, serif", google: true },
+  { label: "Lora", stack: "'Lora', Georgia, serif", google: true },
+  { label: "Libre Baskerville", stack: "'Libre Baskerville', Georgia, serif", google: true },
+  { label: "Crimson Text", stack: "'Crimson Text', Georgia, serif", google: true },
+  { label: "Cormorant Garamond", stack: "'Cormorant Garamond', Georgia, serif", google: true },
+  { label: "Oswald", stack: "'Oswald', 'Arial Narrow', sans-serif", google: true },
+  { label: "Bebas Neue", stack: "'Bebas Neue', Impact, sans-serif", google: true },
+  { label: "Anton", stack: "'Anton', Impact, sans-serif", google: true },
+  { label: "Cabin", stack: "'Cabin', Arial, sans-serif", google: true },
+  { label: "Bitter", stack: "'Bitter', Georgia, serif", google: true },
+  { label: "Space Grotesk", stack: "'Space Grotesk', Arial, sans-serif", google: true },
+  { label: "Sora", stack: "'Sora', Arial, sans-serif", google: true },
+  { label: "Pacifico", stack: "'Pacifico', cursive", google: true },
+  { label: "Lobster", stack: "'Lobster', cursive", google: true },
+  { label: "Caveat", stack: "'Caveat', cursive", google: true },
+  { label: "Dancing Script", stack: "'Dancing Script', cursive", google: true },
+  { label: "Comic Sans MS", stack: "'Comic Sans MS', cursive", google: false },
+  { label: "Impact", stack: "Impact, 'Arial Black', sans-serif", google: false },
+  { label: "Courier New", stack: "'Courier New', Courier, monospace", google: false },
+  { label: "Consolas", stack: "Consolas, 'Courier New', monospace", google: false },
+  { label: "Lucida Console", stack: "'Lucida Console', Monaco, monospace", google: false },
+] as const;
+
+export function normalizeFontChoice(value: string): string {
+  const match = PORTFOLIO_FONT_OPTIONS.find((option) => option.label === value || option.stack === value);
+  return match ? match.stack : value;
+}
+
+function firstFontFamily(stack: string): string {
+  const quoted = stack.match(/["']([^"']+)["']/);
+  if (quoted) return quoted[1];
+  return stack.split(",")[0].trim().replace(/^["']|["']$/g, "");
+}
+
+/** Returns the Google Fonts stylesheet URL for a saved CSS font stack, if any. */
+export function googleFontUrlFor(stack: string): string | null {
+  const family = firstFontFamily(stack || "");
+  if (!family) return null;
+  const option = PORTFOLIO_FONT_OPTIONS.find((item) => item.label === family || item.stack === stack);
+  if (option && !option.google) return null;
+  return `https://fonts.googleapis.com/css2?family=${family.replace(/\s+/g, "+")}&display=swap`;
+}
+
 export type UserPublic = {
   id: string;
   email: string;
@@ -33,6 +109,10 @@ export type ThemeConfig = {
   accent: string;
   buttonBg: string;
   buttonText: string;
+  portfolioButtonBorder: string;
+  portfolioButtonFont: string;
+  portfolioHeadingFont: string;
+  portfolioBodyFont: string;
   glowColor: string;
   glowIntensity: number;
   radius: number;
@@ -51,6 +131,16 @@ export type ThemeConfig = {
   marqueeSpeed: number;
   marqueeBg: string;
   marqueeTextColor: string;
+  buttonRadius: number;
+  buttonStyle: "solid" | "outline" | "soft";
+  portfolioAnimations: boolean;
+  portfolioAnimationStyle: "fade" | "slide" | "zoom";
+  portfolioAnimationSpeed: "slow" | "normal" | "fast";
+  portfolioAnimationDirection: "up" | "down" | "left" | "right";
+  portfolioAnimationTrigger: "scroll" | "load";
+  portfolioAnimatedSections: string[];
+  portfolioAnimImages: boolean;
+  portfolioAnimVideos: boolean;
 };
 
 export type Production = {

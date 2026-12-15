@@ -301,8 +301,8 @@ async function homeData(user: SessionUser | null) {
   };
   add("latest", "Latest Productions", "The most recent work published on GAD'S PORTFOLIO.", latest, 12);
   add("trending", "Trending Now", "The most viewed published productions.", trending, 10);
-  add("documentaries", "Documentaries", "Short and long-form documentary work.", documentaries, 8);
-  add("highlights", "Highlights", "Short vertical moments.", highlights, 8);
+  add("documentaries", "Documentary videos", "Short and long-form documentary work.", documentaries, 8);
+  add("highlights", "Highlights videos", "Short vertical moments.", highlights, 8);
   add("photography", "Photography", "Selected photographic work.", photography, 8);
   add("audio", "Audio", "Music and sound productions.", audio, 8);
 

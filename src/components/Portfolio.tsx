@@ -8,6 +8,7 @@ import {
   fmtCount,
   fmtDate,
   fmtDuration,
+  type ThemeConfig,
   type PortfolioSectionData,
   type Production,
   uploadFile,
@@ -360,6 +361,7 @@ function PortfolioHubCard({
   icon,
   current = false,
   overview = false,
+  motion,
 }: {
   href: string;
   title: string;
@@ -369,12 +371,14 @@ function PortfolioHubCard({
   icon: string;
   current?: boolean;
   overview?: boolean;
+  motion?: MotionProps;
 }) {
   return (
     <Link
       href={href}
       className={cx("portfolio-hub-card", current && "is-current", overview && "is-overview")}
       aria-current={current ? "page" : undefined}
+      {...motion}
     >
       <div className="portfolio-hub-media">
         {image
@@ -430,10 +434,68 @@ function PortfolioGuards({
   return null;
 }
 
+type MotionProps = Record<string, unknown>;
+
+/** Reveal attributes only for the sections the owner chose to animate. */
+function motionFor(theme: ThemeConfig, kind?: string): MotionProps {
+  if (!theme.portfolioAnimations) return {};
+  const selected = theme.portfolioAnimatedSections;
+  if (selected.length && kind && !selected.includes(kind)) return {};
+  return { "data-pf-reveal": "true" };
+}
+
+function portfolioRootProps(theme: ThemeConfig): MotionProps {
+  return {
+    "data-pf-anim": theme.portfolioAnimations ? theme.portfolioAnimationStyle : "none",
+    "data-pf-trigger": theme.portfolioAnimationTrigger,
+    "data-pf-button-style": theme.buttonStyle,
+    ...(theme.portfolioAnimations && theme.portfolioAnimImages ? { "data-pf-images": "true" } : {}),
+    ...(theme.portfolioAnimations && theme.portfolioAnimVideos ? { "data-pf-videos": "true" } : {}),
+  };
+}
+
+function usePortfolioMotion(ref: React.RefObject<HTMLDivElement | null>, theme: ThemeConfig, contentKey: string | number) {
+  useEffect(() => {
+    const root = ref.current;
+    if (!root || !theme.portfolioAnimations) return;
+    const nodes = Array.from(root.querySelectorAll<HTMLElement>("[data-pf-reveal]"));
+    if (!nodes.length) return;
+    const finish = (element: HTMLElement) => {
+      element.classList.add("pf-visible");
+      window.setTimeout(() => element.removeAttribute("data-pf-reveal"), 1400);
+    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      nodes.forEach((element) => {
+        element.classList.add("pf-visible");
+        element.removeAttribute("data-pf-reveal");
+      });
+      return;
+    }
+    if (theme.portfolioAnimationTrigger === "load") {
+      const timers = nodes.map((element, index) => window.setTimeout(() => finish(element), index * 90));
+      return () => timers.forEach((timer) => window.clearTimeout(timer));
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          finish(entry.target as HTMLElement);
+          observer.unobserve(entry.target);
+        }
+      },
+      { threshold: 0.1, rootMargin: "0px 0px -6% 0px" },
+    );
+    nodes.forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, [ref, theme, contentKey]);
+}
+
 export function PortfolioPage() {
-  const { user } = useApp();
+  const { user, theme } = useApp();
   const { data, loading, error, setError, load } = usePortfolioData();
   const owner = user?.role === "OWNER";
+  const rootRef = useRef<HTMLDivElement>(null);
+  usePortfolioMotion(rootRef, theme, data ? `${data.sections.length}:${data.productions.length}` : "loading");
 
   const guard = <PortfolioGuards loading={loading} error={error} load={load} owner={owner} published={Boolean(data?.published)} />;
   if (loading || error || !data || (!data.published && !owner)) return guard;
@@ -447,9 +509,10 @@ export function PortfolioPage() {
   const heroContent = hero ? contentOf(hero) : {};
   const overviewTitle = text(heroContent.name, "Shingiro Gad");
   const overviewSummary = text(heroContent.intro).slice(0, 180) || "The introduction, featured work and every portfolio chapter in one place.";
+  const rootProps = portfolioRootProps(theme);
 
   return (
-    <div className="portfolio">
+    <div className="portfolio" ref={rootRef} {...rootProps}>
       <svg width="0" height="0" className="svg-defs" aria-hidden="true">
         <defs>
           <clipPath id="gad-heart-shape" clipPathUnits="objectBoundingBox">
@@ -461,10 +524,10 @@ export function PortfolioPage() {
       {owner && !data.published && <PortfolioDraftBanner onPublished={load} setError={setError} />}
 
       {hero ? (
-        <PortfolioHero section={hero} owner={owner} contactHref={contact ? sectionHref(contact, sections) : undefined} />
+        <PortfolioHero section={hero} owner={owner} contactHref={contact ? sectionHref(contact, sections) : undefined} motion={motionFor(theme, "hero")} />
       ) : (
         <section className="portfolio-hero">
-          <div className="portfolio-hero-copy">
+          <div className="portfolio-hero-copy" {...motionFor(theme, "hero")}>
             <span className="eyebrow">Professional portfolio</span>
             <h1>Shingiro Gad</h1>
             <p className="hero-title">Filmmaker · Photographer · Creative Technologist</p>
@@ -475,7 +538,7 @@ export function PortfolioPage() {
 
     
       <section className="portfolio-hub" aria-labelledby="portfolio-hub-title">
-        <div className="portfolio-hub-head">
+        <div className="portfolio-hub-head" {...motionFor(theme, "hero")}>
           <span className="eyebrow">Explore the portfolio</span>
           <h2 id="portfolio-hub-title">Every chapter has its own page</h2>
           <p>Choose a section to read the full story, browse the gallery, watch selected work, or get in touch.</p>
@@ -490,6 +553,7 @@ export function PortfolioPage() {
             icon="portfolio"
             current
             overview
+            motion={motionFor(theme, "hero")}
           />
           {sections.map((section) => (
             <PortfolioHubCard
@@ -500,6 +564,7 @@ export function PortfolioPage() {
               summary={sectionSummary(section, byId)}
               image={sectionImage(section, byId)}
               icon={KIND_ICONS[section.kind] || "folder"}
+              motion={motionFor(theme, section.kind)}
             />
           ))}
         </div>
@@ -517,9 +582,11 @@ export function PortfolioPage() {
 }
 
 export function PortfolioSectionPage({ slug }: { slug: string }) {
-  const { user } = useApp();
+  const { user, theme } = useApp();
   const { data, loading, error, setError, load } = usePortfolioData();
   const owner = user?.role === "OWNER";
+  const rootRef = useRef<HTMLDivElement>(null);
+  usePortfolioMotion(rootRef, theme, data ? `${slug}:${data.sections.length}` : "loading");
 
   if (loading || error || !data || (!data.published && !owner)) {
     return <PortfolioGuards loading={loading} error={error} load={load} owner={owner} published={Boolean(data?.published)} />;
@@ -547,9 +614,10 @@ export function PortfolioSectionPage({ slug }: { slug: string }) {
   const position = sections.indexOf(section);
   const previous = sections.length > 1 ? sections[(position - 1 + sections.length) % sections.length] : null;
   const next = sections.length > 1 ? sections[(position + 1) % sections.length] : null;
+  const rootProps = portfolioRootProps(theme);
 
   return (
-    <div className="portfolio portfolio-subpage">
+    <div className="portfolio portfolio-subpage" ref={rootRef} {...rootProps}>
       <svg width="0" height="0" className="svg-defs" aria-hidden="true">
         <defs>
           <clipPath id="gad-heart-shape" clipPathUnits="objectBoundingBox">
@@ -562,14 +630,14 @@ export function PortfolioSectionPage({ slug }: { slug: string }) {
 
       <PortfolioNav sections={sections} currentId={section.id} />
 
-      <header className="portfolio-page-head">
+      <header className="portfolio-page-head" {...motionFor(theme, section.kind)}>
         <Link href="/portfolio" className="portfolio-back-link"><Icon name="prev" size={13} /> All portfolio sections</Link>
         <span className="eyebrow">{kindLabel(section.kind)} · {String(index + 1).padStart(2, "0")}</span>
         <h1>{section.title || kindLabel(section.kind)}</h1>
         {owner && <Link href="/studio/portfolio" className="edit-chip"><Icon name="edit" size={14} /> Edit this section</Link>}
       </header>
 
-      <div className="portfolio-page-body">
+      <div className="portfolio-page-body" {...motionFor(theme, section.kind)}>
         <PortfolioSectionView
           section={section}
           owner={owner}
@@ -593,7 +661,17 @@ export function PortfolioSectionPage({ slug }: { slug: string }) {
   );
 }
 
-function PortfolioHero({ section, owner, contactHref }: { section: PortfolioSectionData; owner: boolean; contactHref?: string }) {
+function PortfolioHero({
+  section,
+  owner,
+  contactHref,
+  motion,
+}: {
+  section: PortfolioSectionData;
+  owner: boolean;
+  contactHref?: string;
+  motion?: MotionProps;
+}) {
   const content = contentOf(section);
   const name = text(content.name, "Shingiro Gad");
   const title = text(content.title, "Filmmaker · Photographer · Creative Technologist");
@@ -604,7 +682,7 @@ function PortfolioHero({ section, owner, contactHref }: { section: PortfolioSect
   const website = text(content.website);
   return (
     <section className="portfolio-hero" id="hero" style={content.background ? { backgroundImage: `linear-gradient(90deg, rgba(0,0,0,.92), rgba(0,0,0,.55)), url(${content.background})` } : undefined}>
-      <div className="portfolio-hero-copy">
+      <div className="portfolio-hero-copy" {...motion}>
         <span className="eyebrow">Professional portfolio · {new Date().getFullYear()}</span>
         <h1>{name}</h1>
         <p className="hero-title">{title}</p>
@@ -624,7 +702,7 @@ function PortfolioHero({ section, owner, contactHref }: { section: PortfolioSect
           {website && <a href={socialUrl(website, "https://")} target="_blank" rel="noreferrer">Website</a>}
         </div>
       </div>
-      <div className="portfolio-hero-photo">
+      <div className="portfolio-hero-photo" {...motion}>
         <Photo
           src={text(content.photo)}
           shape={text(content.photoShape, "circle")}
@@ -991,11 +1069,11 @@ function ContactSection({ content }: { content: Content }) {
       <div>
         <h3>Let&apos;s create something worth keeping.</h3>
         <div className="contact-methods">
-          {text(content.email) && <a href={`mailto:${text(content.email)}`}><Icon name="user" size={16} /> {text(content.email)}</a>}
-          {text(content.phone) && <a href={`tel:${text(content.phone)}`}><Icon name="audio" size={16} /> {text(content.phone)}</a>}
-          {text(content.instagram) && <a href={socialUrl(text(content.instagram), "https://instagram.com/")} target="_blank" rel="noreferrer"><Icon name="star" size={16} /> Instagram</a>}
-          {text(content.facebook) && <a href={socialUrl(text(content.facebook), "https://facebook.com/")} target="_blank" rel="noreferrer"><Icon name="star" size={16} /> Facebook</a>}
-          {text(content.website) && <a href={socialUrl(text(content.website), "https://")} target="_blank" rel="noreferrer"><Icon name="portfolio" size={16} /> Website</a>}
+          {text(content.email) && <a href={`mailto:${text(content.email)}`} className="btn"><Icon name="user" size={16} /> {text(content.email)}</a>}
+          {text(content.phone) && <a href={`tel:${text(content.phone)}`} className="btn"><Icon name="audio" size={16} /> {text(content.phone)}</a>}
+          {text(content.instagram) && <a href={socialUrl(text(content.instagram), "https://instagram.com/")} target="_blank" rel="noreferrer" className="btn"><Icon name="star" size={16} /> Instagram</a>}
+          {text(content.facebook) && <a href={socialUrl(text(content.facebook), "https://facebook.com/")} target="_blank" rel="noreferrer" className="btn"><Icon name="star" size={16} /> Facebook</a>}
+          {text(content.website) && <a href={socialUrl(text(content.website), "https://")} target="_blank" rel="noreferrer" className="btn"><Icon name="portfolio" size={16} /> Website</a>}
         </div>
       </div>
       {showForm && (

@@ -9,6 +9,8 @@ import {
   fmtCount,
   fmtDate,
   fmtDateTime,
+  normalizeFontChoice,
+  PORTFOLIO_FONT_OPTIONS,
   type DownloadItem,
   type MediaType,
   type OwnerProduction,
@@ -116,6 +118,32 @@ function Field({
         disabled={disabled}
       />
       {hint && <small className="field-hint">{hint}</small>}
+    </label>
+  );
+}
+
+function FontChoice({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        type="text"
+        list="portfolio-font-list"
+        value={value}
+        onChange={(event) => onChange(normalizeFontChoice(event.target.value))}
+        placeholder="Inter"
+        spellCheck={false}
+        autoComplete="off"
+      />
+      <small className="field-hint">Choose from Google Docs-style fonts or type any Google Fonts name.</small>
     </label>
   );
 }
@@ -1718,6 +1746,20 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
   );
 }
 
+const PORTFOLIO_ANIM_SECTIONS = [
+  ["hero", "Hero"],
+  ["skills", "Skills"],
+  ["education", "Education"],
+  ["experience", "Experience"],
+  ["achievements", "Achievements"],
+  ["certificates", "Certificates"],
+  ["projects", "Projects"],
+  ["gallery", "Photography"],
+  ["services", "Services"],
+  ["about", "About"],
+  ["contact", "Contact"],
+] as const;
+
 export function SettingsPage() {
   return <OwnerGate><SettingsInner /></OwnerGate>;
 }
@@ -1757,6 +1799,16 @@ function SettingsInner() {
       return next;
     });
   };
+
+  const portfolioPreviewStyle = {
+    "--pf-button-bg": draft.buttonBg,
+    "--pf-button-text": draft.buttonText,
+    "--pf-button-border": draft.portfolioButtonBorder,
+    "--pf-button-radius": `${draft.buttonRadius}px`,
+    "--pf-button-font": draft.portfolioButtonFont,
+    "--pf-heading-font": draft.portfolioHeadingFont,
+    "--pf-body-font": draft.portfolioBodyFont,
+  } as React.CSSProperties;
 
   const reloadSaved = async () => {
     try {
@@ -1804,14 +1856,31 @@ function SettingsInner() {
     router.push("/images");
   };
 
+  const previewPortfolio = () => {
+    applyPreview(draft);
+    router.push("/portfolio");
+  };
+
+  const toggleAnimatedSection = (kind: string, checked: boolean) => {
+    const current = draft.portfolioAnimatedSections;
+    const next = checked ? [...new Set([...current, kind])] : current.filter((item) => item !== kind);
+    update({ portfolioAnimatedSections: next });
+  };
+
   const saveSite = async () => {
     setBusy(true);
     try {
       await api("/api/site", { method: "PATCH", body: JSON.stringify({ site }) });
+      const data = await api<{ theme: ThemeConfig }>("/api/theme", {
+        method: "PUT",
+        body: JSON.stringify({ theme: draft }),
+      });
+      setDraft(data.theme);
+      setTheme(data.theme);
       await refresh();
-      toast("Site details saved.", "success");
+      toast("Site details, buttons, fonts and animations saved.", "success");
     } catch (caught) {
-      toast(caught instanceof Error ? caught.message : "Could not save site details.", "error");
+      toast(caught instanceof Error ? caught.message : "Could not save site and portfolio settings.", "error");
     } finally {
       setBusy(false);
     }
@@ -1856,7 +1925,7 @@ function SettingsInner() {
   const marqueeImage = draft.marqueeImage.trim();
   const marqueeHasContent = Boolean(marqueeText || marqueeImage);
   const marqueeDuration = `${Math.min(90, Math.max(4, 360 / Math.max(6, draft.marqueeSpeed)))}s`;
-  const saveLabel = busy ? "Saving…" : tab === "marquee" ? "Save marquee" : tab === "site" ? "Save site details" : tab === "account" ? "Save account" : "Save appearance";
+  const saveLabel = busy ? "Saving…" : tab === "marquee" ? "Save marquee" : tab === "site" ? "Save site & portfolio" : tab === "account" ? "Save account" : "Save appearance";
   const saveCurrent = () => {
     if (tab === "marquee") return saveTheme("Marquee saved for every visitor.");
     if (tab === "site") return saveSite();
@@ -1867,7 +1936,7 @@ function SettingsInner() {
   return (
     <div className="page studio-page">
       <PageHead eyebrow="Owner settings" title="Settings" subtitle="Shape the appearance, marquee, site identity and your account.">
-        {(tab === "appearance" || tab === "marquee") && (
+        {(tab === "appearance" || tab === "marquee" || tab === "site") && (
           <button type="button" className="btn" onClick={reloadSaved}><Icon name="eye" size={16} /> Revert preview</button>
         )}
         <button type="button" className="btn btn-neon" onClick={() => void saveCurrent()} disabled={busy}>{saveLabel}</button>
@@ -1899,7 +1968,7 @@ function SettingsInner() {
                 <button type="button" className="btn btn-neon">Primary action</button>
                 <button type="button" className="btn">Secondary</button>
               </div>
-              <div className="preview-chips"><span>Documentaries</span><span>Photography</span><span>Shorts</span></div>
+              <div className="preview-chips"><span>Documentary videos</span><span>Photography</span><span>Highlights videos</span></div>
             </div>
           </section>
         </div>
@@ -2060,7 +2129,187 @@ function SettingsInner() {
             <Field label="Site name" value={site.name || ""} onChange={(value) => setSite({ ...site, name: value })} />
             <Field label="Owner name" value={site.ownerName || ""} onChange={(value) => setSite({ ...site, ownerName: value })} />
             <Field label="Tagline" value={site.tagline || ""} onChange={(value) => setSite({ ...site, tagline: value })} />
-            <button type="button" className="btn btn-neon" onClick={saveSite} disabled={busy}>{busy ? "Saving…" : "Save site details"}</button>
+            <button type="button" className="btn btn-neon" onClick={() => void saveSite()} disabled={busy}>{busy ? "Saving…" : "Save site & portfolio"}</button>
+          </section>
+
+          <section className="panel" style={portfolioPreviewStyle}>
+            <div className="panel-head">
+              <h2>Portfolio buttons</h2>
+              <span className="pill ok">Live preview</span>
+            </div>
+            <p className="muted small">These colours, corners and style apply to buttons on the public portfolio and its section pages.</p>
+            <div className="color-grid">
+              <ColorField label="Button background" value={draft.buttonBg} onChange={(value) => update({ buttonBg: value })} />
+              <ColorField label="Button text" value={draft.buttonText} onChange={(value) => update({ buttonText: value })} />
+              <ColorField label="Button border / glow" value={draft.portfolioButtonBorder} onChange={(value) => update({ portfolioButtonBorder: value })} />
+            </div>
+            <div className="settings-inline">
+              <label className="field">
+                <span>Button style</span>
+                <select
+                  value={draft.buttonStyle}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    update({ buttonStyle: value === "outline" || value === "soft" ? value : "solid" });
+                  }}
+                >
+                  <option value="solid">Solid</option>
+                  <option value="outline">Outline</option>
+                  <option value="soft">Soft tint</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Corner radius · {draft.buttonRadius}px</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={40}
+                  step={1}
+                  value={draft.buttonRadius}
+                  onChange={(event) => update({ buttonRadius: Number(event.target.value) || 0 })}
+                />
+                <small className="field-hint">0 is square, 40 is fully rounded.</small>
+              </label>
+            </div>
+            <div className="portfolio-button-preview" data-pf-button-style={draft.buttonStyle}>
+              <button type="button" className="btn btn-neon">Get in touch</button>
+              <button type="button" className="btn">View section</button>
+            </div>
+          </section>
+
+          <section className="panel" style={portfolioPreviewStyle} data-pf-button-style={draft.buttonStyle}>
+            <div className="panel-head">
+              <h2>Portfolio fonts</h2>
+              <span className="pill ok">Google Docs style</span>
+            </div>
+            <p className="muted small">Pick a font for buttons, headings and all other portfolio text. Google Fonts load only when selected.</p>
+            <datalist id="portfolio-font-list">
+              {PORTFOLIO_FONT_OPTIONS.map((option) => (
+                <option key={option.label} value={option.stack}>{option.label}</option>
+              ))}
+            </datalist>
+            <FontChoice
+              label="Button font"
+              value={draft.portfolioButtonFont}
+              onChange={(value) => update({ portfolioButtonFont: value })}
+            />
+            <FontChoice
+              label="Heading font"
+              value={draft.portfolioHeadingFont}
+              onChange={(value) => update({ portfolioHeadingFont: value })}
+            />
+            <FontChoice
+              label="Content font"
+              value={draft.portfolioBodyFont}
+              onChange={(value) => update({ portfolioBodyFont: value })}
+            />
+            <div className="portfolio-font-preview">
+              <h3>Shingiro Gad — filmmaker</h3>
+              <p>Stories, documentary videos and photography with light, motion and feeling.</p>
+              <button type="button" className="btn btn-neon">Get in touch</button>
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <h2>Portfolio animations</h2>
+              <span className={cx("pill", draft.portfolioAnimations ? "ok" : "warn")}>
+                {draft.portfolioAnimations ? "Active" : "Off"}
+              </span>
+            </div>
+            <p className="muted small">Sections fade, slide or zoom into view as visitors scroll. Choose which sections should move and how.</p>
+            <Toggle
+              label="Animate portfolio sections"
+              checked={draft.portfolioAnimations}
+              onChange={(checked) => update({ portfolioAnimations: checked })}
+              hint="Turn off for a completely still portfolio."
+            />
+            <div className="settings-inline">
+              <label className="field">
+                <span>Reveal style</span>
+                <select
+                  value={draft.portfolioAnimationStyle}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    update({ portfolioAnimationStyle: value === "slide" || value === "zoom" ? value : "fade" });
+                  }}
+                >
+                  <option value="fade">Fade</option>
+                  <option value="slide">Slide</option>
+                  <option value="zoom">Zoom</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Speed</span>
+                <select
+                  value={draft.portfolioAnimationSpeed}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    update({ portfolioAnimationSpeed: value === "slow" || value === "fast" ? value : "normal" });
+                  }}
+                >
+                  <option value="slow">Slow</option>
+                  <option value="normal">Normal</option>
+                  <option value="fast">Fast</option>
+                </select>
+              </label>
+            </div>
+            <div className="settings-inline">
+              <label className="field">
+                <span>Direction</span>
+                <select
+                  value={draft.portfolioAnimationDirection}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    update({
+                      portfolioAnimationDirection:
+                        value === "down" || value === "left" || value === "right" ? value : "up",
+                    });
+                  }}
+                >
+                  <option value="up">Up</option>
+                  <option value="down">Down</option>
+                  <option value="left">From left</option>
+                  <option value="right">From right</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Trigger</span>
+                <select
+                  value={draft.portfolioAnimationTrigger}
+                  onChange={(event) => update({ portfolioAnimationTrigger: event.target.value === "load" ? "load" : "scroll" })}
+                >
+                  <option value="scroll">On scroll</option>
+                  <option value="load">On page load</option>
+                </select>
+              </label>
+            </div>
+            <Toggle
+              label="Animate photographs"
+              checked={draft.portfolioAnimImages}
+              onChange={(checked) => update({ portfolioAnimImages: checked })}
+              hint="Adds a soft reveal to gallery and project images."
+            />
+            <Toggle
+              label="Animate videos"
+              checked={draft.portfolioAnimVideos}
+              onChange={(checked) => update({ portfolioAnimVideos: checked })}
+              hint="Adds a soft reveal to portfolio video thumbnails."
+            />
+            <div className="section-choice-grid">
+              {PORTFOLIO_ANIM_SECTIONS.map(([kind, label]) => (
+                <Toggle
+                  key={kind}
+                  label={label}
+                  checked={draft.portfolioAnimatedSections.includes(kind)}
+                  onChange={(checked) => toggleAnimatedSection(kind, checked)}
+                />
+              ))}
+            </div>
+            <p className="muted small">No section selected means all sections animate.</p>
+            <div className="button-row">
+              <button type="button" className="btn" onClick={previewPortfolio}><Icon name="eye" size={16} /> Preview animations</button>
+            </div>
           </section>
 
           <section className="panel">
@@ -2118,7 +2367,7 @@ function SettingsInner() {
       )}
 
       <div className="settings-footer">
-        {(tab === "appearance" || tab === "marquee") && (
+        {(tab === "appearance" || tab === "marquee" || tab === "site") && (
           <button type="button" className="btn" onClick={reloadSaved}>Revert preview</button>
         )}
         <button type="button" className="btn btn-neon" onClick={() => void saveCurrent()} disabled={busy}>{saveLabel}</button>
