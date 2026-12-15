@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import type * as LiveKit from "livekit-client";
 import {
   api,
   cx,
@@ -273,15 +272,6 @@ function PreviewThumb({ production, vertical, autoplay = false }: { production: 
     );
   }
 
-  if (production.type === "AUDIO") {
-    return (
-      <div className="card-thumb audio-thumb">
-        {poster ? <img src={poster} alt={production.title} loading="lazy" /> : <div className="thumb-fallback"><Icon name="music" size={30} /></div>}
-        <span className="play-orb"><Icon name="play" size={22} /></span>
-        {production.duration ? <span className="duration-badge">{fmtDuration(production.duration)}</span> : null}
-      </div>
-    );
-  }
 
   return (
     <div className={cx("card-thumb", vertical && "vertical")}>
@@ -399,7 +389,6 @@ export function HomePage() {
         <Link href="/shorts" className="chip"><Icon name="highlights" size={14} /> Shorts</Link>
         <Link href="/videos" className="chip">Long videos</Link>
         <Link href="/images" className="chip">Images</Link>
-        <Link href="/following" className="chip">Following</Link>
         <Link href="/images?collection=Fashion" className="chip">Fashion</Link>
         <Link href="/images?collection=Commercial" className="chip">Commercial</Link>
         <Link href="/images?collection=Sports" className="chip">Sports</Link>
@@ -442,13 +431,14 @@ export function SectionListPage({
   subtitle,
   documentary,
 }: {
-  type: MediaType;
+  type?: MediaType;
   title: string;
-  subtitle: string;
+  subtitle?: string;
   documentary?: boolean;
 }) {
   const [sort, setSort] = useState("newest");
-  const params = new URLSearchParams({ type, limit: "12", sort });
+  const params = new URLSearchParams({ limit: "12", sort });
+  if (type) params.set("type", type);
   if (documentary) params.set("docLength", "LONG");
   const base = params.toString();
 
@@ -456,7 +446,7 @@ export function SectionListPage({
     <div className="page">
       <header className="page-head">
         <div>
-          <span className="eyebrow">{typeLabel(type)}</span>
+          <span className="eyebrow">{type ? typeLabel(type) : "Portfolio"}</span>
           <h1>{title}</h1>
         </div>
         <div className="head-tools">
@@ -499,37 +489,6 @@ export function VideosPage() {
 
 export function ShortsPage() {
   return <ShortsFeed scope="ALL" title="Shorts" />;
-}
-
-export function FollowingPage() {
-  const following = useFollowing();
-  return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <span className="eyebrow">Subscriptions</span>
-          <h1>Following</h1>
-        </div>
-        <div className="head-tools"><FollowButton /></div>
-      </header>
-      <div className="follow-channel">
-        <span className="owner-avatar large"><span>G</span></span>
-        <div>
-          <strong>GAD'S PORTFOLIO</strong>
-          <p className="muted small">Ishimwe Fabrice · {following ? "Following" : "Not following"}</p>
-        </div>
-      </div>
-      {following ? (
-        <InfiniteGrid base={LONG_FEED} empty="No long videos published yet." />
-      ) : (
-        <EmptyState
-          title="Follow GAD'S PORTFOLIO"
-          body="New long videos and shorts will appear here."
-          action={<FollowButton />}
-        />
-      )}
-    </div>
-  );
 }
 
 export function SearchPage() {
@@ -583,7 +542,6 @@ export function SearchPage() {
           <option value="DOCUMENTARY">Documentaries</option>
           <option value="HIGHLIGHT">Highlights</option>
           <option value="IMAGE">Images</option>
-          <option value="AUDIO">Audio</option>
         </select>
         <select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter by category">
           <option value="ALL">All categories</option>
@@ -609,72 +567,6 @@ export function SearchPage() {
 /* -------------------------------------------------------------------------- */
 /* Likes, share, download, comments                                           */
 /* -------------------------------------------------------------------------- */
-
-const FOLLOW_KEY = "gad-following";
-
-function readFollowing(): boolean {
-  try {
-    return window.localStorage.getItem(FOLLOW_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function useFollowing(): boolean {
-  const [following, setFollowing] = useState(false);
-  useEffect(() => {
-    const sync = () => setFollowing(readFollowing());
-    sync();
-    window.addEventListener("gad-follow", sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener("gad-follow", sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
-  return following;
-}
-
-export function FollowButton({ compact = false }: { compact?: boolean }) {
-  const { toast } = useApp();
-  const [following, setFollowing] = useState(false);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    setFollowing(readFollowing());
-    setReady(true);
-    const sync = () => setFollowing(readFollowing());
-    window.addEventListener("gad-follow", sync);
-    return () => window.removeEventListener("gad-follow", sync);
-  }, []);
-
-  const toggle = () => {
-    const next = !following;
-    try {
-      window.localStorage.setItem(FOLLOW_KEY, next ? "1" : "0");
-    } catch {
-      // Storage can be unavailable in private mode; keep the session state.
-    }
-    setFollowing(next);
-    window.dispatchEvent(new Event("gad-follow"));
-    toast(next ? "Following GAD'S PORTFOLIO." : "Unfollowed GAD'S PORTFOLIO.", next ? "success" : "info");
-  };
-
-  return (
-    <button
-      type="button"
-      className={cx("action-btn follow-btn", following && "active")}
-      onClick={toggle}
-      disabled={!ready}
-      aria-pressed={following}
-      aria-label={following ? "Following GAD'S PORTFOLIO" : "Follow GAD'S PORTFOLIO"}
-      title={following ? "Following GAD'S PORTFOLIO" : "Follow GAD'S PORTFOLIO"}
-    >
-      <Icon name={following ? "check" : "plus"} size={compact ? 16 : 18} />
-      {!compact && <span>{following ? "Following" : "Follow"}</span>}
-    </button>
-  );
-}
 
 export function LikeButton({ production, initialLiked = false, showCount = true }: { production: Item; initialLiked?: boolean; showCount?: boolean }) {
   const { user, toast } = useApp();
@@ -1114,7 +1006,7 @@ function VideoPlayer({ production }: { production: Detail }) {
             <Icon name={paused ? "play" : "pause"} size={16} />
           </button>
           <button type="button" className="action-btn" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"}>
-            <Icon name={muted ? "audio" : "volume"} size={16} />
+            <Icon name={muted ? "close" : "play"} size={16} />
           </button>
           <button type="button" className="action-btn" onClick={() => void togglePip()} aria-label="Picture in picture">
             <Icon name="video" size={16} /> PiP
@@ -1211,12 +1103,10 @@ export function WatchPage({ id }: { id: string }) {
     production.type === "DOCUMENTARY"
       ? { href: "/documentaries", label: "Documentaries" }
       : production.type === "HIGHLIGHT"
-        ? { href: "/highlights", label: "Highlights" }
+        ? { href: "/shorts", label: "Shorts" }
         : production.type === "IMAGE"
-          ? { href: "/images", label: "Photography" }
-          : production.type === "AUDIO"
-            ? { href: "/audio", label: "Audio" }
-            : { href: "/videos", label: "Videos" };
+          ? { href: "/images", label: "Images" }
+          : { href: "/videos", label: "Videos" };
   const description = production.description || "No description has been added.";
   const longDescription = description.length > 180;
   const playableParts = production.parts.filter((part) => part.mediaUrl).length;
@@ -1235,7 +1125,7 @@ export function WatchPage({ id }: { id: string }) {
     <div className="page watch-page">
       <div className="watch-topline">
         <nav className="watch-crumbs" aria-label="Breadcrumb">
-          <Link href="/">Home</Link>
+          <Link href="/home">Productions</Link>
           <span aria-hidden="true">/</span>
           <Link href={section.href}>{section.label}</Link>
           <span aria-hidden="true">/</span>
@@ -1260,16 +1150,7 @@ export function WatchPage({ id }: { id: string }) {
               )}
             </div>
           ) : (
-            <div className="watch-audio">
-              <div className="watch-audio-cover">
-                {production.thumbnailUrl ? <img src={production.thumbnailUrl} alt="" /> : <Icon name="music" size={48} />}
-              </div>
-              <div>
-                <h2>{production.title}</h2>
-                <p className="muted">{production.artist || "GAD'S PORTFOLIO"} · {fmtDuration(production.duration)}</p>
-                <audio controls src={production.mediaUrl || undefined} onPlay={() => void api("/api/events", { method: "POST", body: JSON.stringify({ kind: "audio", productionId: production.id }) }).catch(() => undefined)} />
-              </div>
-            </div>
+            <div className="player-placeholder"><Icon name="video" size={36} /><p>This production is not available.</p></div>
           )}
 
           <header className="watch-head">
@@ -1305,7 +1186,6 @@ export function WatchPage({ id }: { id: string }) {
                 <p className="muted small">Ishimwe Fabrice</p>
               </div>
               <div className="watch-channel-actions">
-                <FollowButton />
                 <Link href="/portfolio" className="btn">Portfolio</Link>
               </div>
             </div>
@@ -1361,7 +1241,6 @@ export function WatchPage({ id }: { id: string }) {
             <div className="watch-about-links">
               <Link href="/highlights">Highlights</Link>
               <Link href="/images">Photography</Link>
-              <Link href="/audio">Audio</Link>
               <Link href="/portfolio">Portfolio</Link>
             </div>
           </div>
@@ -1480,7 +1359,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
         <div className="short-top">
           <span className="short-index">{index + 1}</span>
           <button type="button" className="short-sound" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute" : "Mute"}>
-            <Icon name={muted ? "audio" : "volume"} size={17} />
+            <Icon name={muted ? "close" : "play"} size={17} />
             {muted ? "Sound off" : "Sound on"}
           </button>
         </div>
@@ -1491,13 +1370,12 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
             <Icon name="comment" size={18} /><span>{fmtCount(item.commentCount)}</span>
           </button>
           <ShareButton production={item} label={false} />
-          <FollowButton compact />
           {item.downloadAllowed && <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)} aria-label="Download"><Icon name="download" size={18} /></button>}
           <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)} aria-label="Information"><Icon name="image" size={18} /></button>
         </div>
 
         <div className="short-info">
-          <Link href="/following" className="short-owner"><span className="owner-avatar"><span>G</span></span> GAD'S PORTFOLIO</Link>
+          <span className="short-owner"><span className="owner-avatar"><span>G</span></span> GAD'S PORTFOLIO</span>
           <h2>{item.title}</h2>
           <p>{item.description || item.category}</p>
           <div className="short-tags">
@@ -1656,13 +1534,11 @@ export function GalleryPage() {
           <div className="ig-profile-row">
             <h1>{handle}</h1>
             <div className="ig-profile-actions">
-              {user?.role === "OWNER" ? (
+              {user?.role === "OWNER" && (
                 <>
                   <Link href="/settings" className="btn small">Edit profile</Link>
                   <Link href="/studio/upload" className="btn small btn-neon"><Icon name="upload" size={15} /> New post</Link>
                 </>
-              ) : (
-                <FollowButton />
               )}
             </div>
           </div>
@@ -1732,7 +1608,7 @@ export function GalleryPage() {
                   <strong>{handle}</strong>
                   <p>{config.site.ownerName || "Ishimwe Fabrice"}</p>
                 </div>
-                {user?.role === "OWNER" ? <Link href="/studio/content" className="btn small">Edit</Link> : <FollowButton compact />}
+                {user?.role === "OWNER" ? <Link href="/studio/content" className="btn small">Edit</Link> : null}
               </header>
 
               <div className="ig-post-scroll">
@@ -1765,598 +1641,43 @@ export function GalleryPage() {
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Audio                                                                      */
-/* -------------------------------------------------------------------------- */
-
-export function AudioPage() {
-  const { data, loading, error, reload } = useApiData<{ items: Item[] }>("/api/content?type=AUDIO&limit=60");
-  const { music } = useApp();
-  const [download, setDownload] = useState<Item | null>(null);
-
-  useEffect(() => {
-    if (data?.items.length) music.setQueue(data.items);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data?.items.length]);
-
-  return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <span className="eyebrow">Audio</span>
-          <h1>Audio productions</h1>
-        </div>
-      </header>
-      {loading && <Loading label="Loading audio…" />}
-      {error && <ErrorState message={error} retry={reload} />}
-      {!loading && !error && !data?.items.length && <EmptyState title="No audio published yet" />}
-      <div className="audio-list">
-        {data?.items.map((item) => {
-          const active = music.current?.id === item.id;
-          return (
-            <article key={item.id} className={cx("audio-row", active && "active")}>
-              <button type="button" className="audio-play" onClick={() => music.playFromQueue(data.items, item)} aria-label={`Play ${item.title}`}>
-                <Icon name={active && music.playing ? "pause" : "play"} />
-              </button>
-              <span className="audio-cover">{item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" /> : <Icon name="music" size={20} />}</span>
-              <div className="audio-text">
-                <strong>{item.title}</strong>
-                <small>{item.artist || "GAD'S PORTFOLIO"} · {item.category} · {fmtDuration(item.duration)}</small>
-              </div>
-              {item.isDefaultTrack && <span className="badge">Portfolio default</span>}
-              <LikeButton production={item} />
-              {item.downloadAllowed && <button type="button" className="action-btn" onClick={() => setDownload(item)}><Icon name="download" size={18} /></button>}
-              <Link href={`/watch/${item.id}`} className="action-btn"><Icon name="eye" size={18} /></Link>
-            </article>
-          );
-        })}
-      </div>
-      {download && <DownloadDialog production={download} onClose={() => setDownload(null)} />}
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Live                                                                       */
-/* -------------------------------------------------------------------------- */
-
-type LiveStream = {
-  id: string;
-  title: string;
-  description: string;
-  status: "OFFLINE" | "LIVE" | "ENDED";
-  playbackUrl: string | null;
-  embedUrl: string | null;
-  roomName?: string;
-  startedAt: string | null;
-  endedAt: string | null;
-};
-type LiveComment = { id: string; name: string; body: string; createdAt: string };
-
-type LiveTokenResponse = {
-  token: string;
-  serverUrl: string;
-  roomName: string;
-  identity: string;
-  name: string;
-  role: "host" | "viewer";
-  expiresIn: number;
-};
-
-function liveErrorMessage(caught: unknown): string {
-  const message = caught instanceof Error ? caught.message : String(caught || "");
-  if (/permission|notallowed|not allowed|denied/i.test(message)) {
-    return "Camera or microphone permission was blocked. Allow access in your browser and try again.";
-  }
-  if (/websocket|network|failed to fetch|connection|timeout|unreachable/i.test(message)) {
-    return "Could not reach the live video service. Check your internet connection and try again.";
-  }
-  return message || "The live video could not start.";
-}
-
-function LiveKitPlayer({ stream }: { stream: LiveStream }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const audioHostRef = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<"connecting" | "live" | "reconnecting" | "error">("connecting");
-  const [message, setMessage] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const [needsGesture, setNeedsGesture] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    let room: LiveKit.Room | null = null;
-    const audioElements: HTMLMediaElement[] = [];
-
-    const playVideo = () => {
-      const element = videoRef.current;
-      if (!element) return;
-      element.play().catch(() => setNeedsGesture(true));
-    };
-
-    async function connect() {
-      setStatus("connecting");
-      setMessage("");
-      setNeedsGesture(false);
-      try {
-        const token = await api<LiveTokenResponse>("/api/live/token", {
-          method: "POST",
-          body: JSON.stringify({ streamId: stream.id }),
-        });
-        if (cancelled) return;
-        const { Room, RoomEvent, Track } = await import("livekit-client");
-        if (cancelled) return;
-        room = new Room({ adaptiveStream: true, dynacast: true });
-        room.on(RoomEvent.TrackSubscribed, (track: LiveKit.RemoteTrack) => {
-          if (track.kind === Track.Kind.Video) {
-            if (videoRef.current) track.attach(videoRef.current);
-            playVideo();
-          } else if (track.kind === Track.Kind.Audio) {
-            const element = track.attach();
-            element.autoplay = true;
-            audioHostRef.current?.appendChild(element);
-            audioElements.push(element);
-            element.play().catch(() => setNeedsGesture(true));
-          }
-        });
-        room.on(RoomEvent.TrackUnsubscribed, (track: LiveKit.RemoteTrack) => {
-          track.detach().forEach((element) => element.remove());
-        });
-        room.on(RoomEvent.TrackPublished, () => playVideo());
-        room.on(RoomEvent.Reconnecting, () => setStatus("reconnecting"));
-        room.on(RoomEvent.Reconnected, () => setStatus("live"));
-        room.on(RoomEvent.Disconnected, () => {
-          if (!cancelled) {
-            setStatus("error");
-            setMessage("The broadcast ended or the connection was lost.");
-          }
-        });
-        await room.connect(token.serverUrl, token.token, { autoSubscribe: true });
-        if (cancelled) {
-          room.disconnect();
-          return;
-        }
-        setStatus("live");
-        // Tracks that were already published before this viewer arrived.
-        room.remoteParticipants.forEach((participant) => {
-          participant.trackPublications.forEach((publication) => {
-            const track = publication.track;
-            if (!track) return;
-            if (track.kind === Track.Kind.Video) {
-              if (videoRef.current) track.attach(videoRef.current);
-              playVideo();
-            } else if (track.kind === Track.Kind.Audio) {
-              const element = track.attach();
-              element.autoplay = true;
-              audioHostRef.current?.appendChild(element);
-              audioElements.push(element);
-              element.play().catch(() => setNeedsGesture(true));
-            }
-          });
-        });
-      } catch (caught) {
-        if (cancelled) return;
-        setStatus("error");
-        setMessage(liveErrorMessage(caught));
-      }
-    }
-
-    void connect();
-    return () => {
-      cancelled = true;
-      room?.disconnect();
-      audioElements.forEach((element) => element.remove());
-    };
-  }, [stream.id, stream.roomName, attempt]);
-
-  const retry = () => setAttempt((value) => value + 1);
-  const playNow = () => {
-    setNeedsGesture(false);
-    videoRef.current?.play().catch(() => setNeedsGesture(true));
-    audioHostRef.current?.querySelectorAll("audio").forEach((element) => {
-      (element as HTMLAudioElement).play().catch(() => setNeedsGesture(true));
-    });
-  };
-
-  return (
-    <div className="live-player lk-player">
-      <video ref={videoRef} controls playsInline autoPlay className={cx(status === "live" && "is-live")} />
-      <div ref={audioHostRef} className="lk-audio" aria-hidden="true" />
-      {status === "connecting" && (
-        <div className="lk-overlay"><span className="spinner" /><p>Connecting to the live broadcast…</p></div>
-      )}
-      {status === "reconnecting" && (
-        <div className="lk-overlay soft"><span className="live-dot on" /><p>Reconnecting… your place is being held.</p></div>
-      )}
-      {status === "error" && (
-        <div className="lk-overlay error">
-          <Icon name="close" size={22} />
-          <p>{message}</p>
-          <button type="button" className="btn" onClick={retry}>Try again</button>
-        </div>
-      )}
-      {status === "live" && needsGesture && (
-        <button type="button" className="btn btn-neon lk-sound" onClick={playNow}>
-          <Icon name="audio" size={16} /> Play sound
-        </button>
-      )}
-      <span className={cx("lk-badge", status === "live" && "on")}>
-        <span className={cx("live-dot", status === "live" && "on")} />
-        {status === "live" ? "Live" : status === "reconnecting" ? "Reconnecting" : status === "error" ? "Offline" : "Connecting"}
-      </span>
-    </div>
-  );
-}
-
-function embeddable(url: string | null | undefined): string | null {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.hostname.includes("youtube.com") && parsed.searchParams.get("v")) return `https://www.youtube.com/embed/${parsed.searchParams.get("v")}`;
-    if (parsed.hostname === "youtu.be") return `https://www.youtube.com/embed/${parsed.pathname.slice(1)}`;
-    if (parsed.hostname.includes("vimeo.com")) return `https://player.vimeo.com/video/${parsed.pathname.split("/").filter(Boolean)[0]}`;
-    if (parsed.pathname.endsWith(".m3u8")) return null;
-    return url;
-  } catch {
-    return null;
-  }
-}
-
-export function LivePage() {
-  const { user, toast, config } = useApp();
-  const { data, loading, error, reload } = useApiData<{ streams: LiveStream[]; active: LiveStream | null; comments: LiveComment[] }>("/api/live");
-  const [comments, setComments] = useState<LiveComment[]>([]);
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setComments(data?.comments || []);
-  }, [data]);
-
-  useEffect(() => {
-    if (!data?.active) return;
-    const timer = window.setInterval(async () => {
-      try {
-        const next = await api<{ items: LiveComment[] }>(`/api/live/comments?streamId=${data.active!.id}`);
-        setComments(next.items);
-      } catch {
-        /* keep last */
-      }
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [data?.active]);
-
-  const post = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!data?.active || !message.trim()) return;
-    setBusy(true);
-    try {
-      await api("/api/live/comments", { method: "POST", body: JSON.stringify({ liveStreamId: data.active.id, body: message }) });
-      setMessage("");
-      const next = await api<{ items: LiveComment[] }>(`/api/live/comments?streamId=${data.active.id}`);
-      setComments(next.items);
-    } catch (caught) {
-      toast(caught instanceof Error ? caught.message : "Could not send message.", "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const active = data?.active;
-  const embed = embeddable(active?.embedUrl || active?.playbackUrl);
-
-  return (
-    <div className="page live-page">
-      <header className="page-head">
-        <div>
-          <span className="eyebrow"><span className={cx("live-dot", active && "on")} /> Live</span>
-          <h1>{active ? active.title : "Live broadcasts"}</h1>
-        </div>
-        {user?.role === "OWNER" && <Link href="/studio/live" className="btn btn-neon"><Icon name="live" size={16} /> Open Live Studio</Link>}
-      </header>
-
-      {loading && <Loading label="Checking the live channel…" />}
-      {error && <ErrorState message={error} retry={reload} />}
-
-      {!loading && !active && (
-        <div className="offline-card">
-          <span className="offline-orb"><Icon name="live" size={26} /></span>
-          <h2>Offline right now</h2>
-        </div>
-      )}
-
-      {active && (
-        <div className="live-layout">
-          <div className="live-main">
-            <div className="live-player">
-              {active.roomName ? (
-                <LiveKitPlayer key={`${active.id}-${active.roomName}`} stream={active} />
-              ) : embed ? (
-                <iframe src={embed} title={active.title} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen />
-              ) : active.playbackUrl && /^https?:\/\//i.test(active.playbackUrl) ? (
-                <video src={active.playbackUrl} controls autoPlay playsInline />
-              ) : (
-                <div className="player-placeholder">
-                  <Icon name="live" size={36} />
-                  <p>Playback unavailable.</p>
-                </div>
-              )}
-            </div>
-            <div className="description-card">
-              <h2>{active.title}</h2>
-              <p className="description-text">{active.description || "No description."}</p>
-              <p className="muted small">Started {fmtDateTime(active.startedAt)}</p>
-            </div>
-          </div>
-          <aside className="live-chat">
-            <h2>Live chat</h2>
-            <div className="chat-list">
-              {comments.length === 0 && <p className="muted small">No messages yet.</p>}
-              {comments.map((comment) => (
-                <div key={comment.id} className="chat-item">
-                  <strong>{comment.name}</strong>
-                  <p>{comment.body}</p>
-                </div>
-              ))}
-            </div>
-            {user ? (
-              <form onSubmit={post} className="chat-form">
-                <input value={message} onChange={(event) => setMessage(event.target.value)} maxLength={500} placeholder="Write a message…" aria-label="Live chat message" />
-                <button type="submit" className="btn btn-neon" disabled={busy || !message.trim()}>Send</button>
-              </form>
-            ) : (
-              <p className="muted small">Sign in to join the chat. <Link href="/login">Sign in</Link></p>
-            )}
-          </aside>
-        </div>
-      )}
-
-      {data && data.streams.length > 0 && (
-        <section className="section-block">
-          <div className="section-head"><h2>Broadcast history</h2></div>
-          <div className="history-list">
-            {data.streams.map((stream) => (
-              <div key={stream.id} className="history-row">
-                <span className={cx("status-badge", stream.status.toLowerCase())}>{stream.status}</span>
-                <strong>{stream.title}</strong>
-                <span className="muted small">{stream.endedAt ? fmtDateTime(stream.endedAt) : fmtDateTime(stream.startedAt)}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Library                                                                    */
-/* -------------------------------------------------------------------------- */
-
-type LibraryData = {
-  likes: Item[];
-  history: Item[];
-  comments: Array<{ id: string; body: string; createdAt: string; production: { id: string; title: string } }>;
-};
-
-export function LibraryPage() {
-  const { user } = useApp();
-  const { data, loading, error, reload } = useApiData<LibraryData>(user ? "/api/library" : null);
-  const downloads = useApiData<{ items: DownloadItem[] }>(user ? "/api/downloads/mine" : null);
-  const [tab, setTab] = useState("likes");
-
-  if (!user) {
-    return (
-      <div className="page">
-        <EmptyState
-          title="Your library"
-          body="Sign in to see your likes, viewing history, comments and download requests."
-          action={<Link href="/login" className="btn btn-neon">Sign in</Link>}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <span className="eyebrow">Library</span>
-          <h1>Your activity</h1>
-          <p className="muted">Your viewer account. <Link href="/personalize">Personalization settings</Link></p>
-        </div>
-      </header>
-
-      <div className="tabs">
-        {[
-          ["likes", "Liked"],
-          ["history", "History"],
-          ["downloads", "Downloads"],
-          ["comments", "Comments"],
-        ].map(([value, label]) => (
-          <button key={value} type="button" className={cx(tab === value && "active")} onClick={() => setTab(value)}>{label}</button>
-        ))}
-      </div>
-
-      {loading && <Loading />}
-      {error && <ErrorState message={error} retry={reload} />}
-
-      {tab === "likes" && (
-        <div className="feed-grid">
-          {data?.likes.map((item) => <ProductionCard key={item.id} production={item} />)}
-          {data && data.likes.length === 0 && <EmptyState title="No likes yet" body="Like a published production and it will appear here." />}
-        </div>
-      )}
-
-      {tab === "history" && (
-        <div className="library-list">
-          {data?.history.map((item) => <ProductionRow key={item.id} item={item} />)}
-          {data && data.history.length === 0 && <EmptyState title="No viewing history" body="Published productions you open will appear here." />}
-        </div>
-      )}
-
-      {tab === "downloads" && (
-        <div className="download-list">
-          {downloads.data?.items.map((item) => (
-            <div key={item.id} className="download-row">
-              <div>
-                <strong>{item.production.title}</strong>
-                <p className="muted small">{fmtDateTime(item.requestedAt)} · {item.production.type}</p>
-              </div>
-              <span className={cx("status-badge", item.status.toLowerCase())}>{item.status}</span>
-              {item.status === "APPROVED" && item.tokenExpiresAt && new Date(item.tokenExpiresAt) > new Date() && item.downloadUrl && (
-                <a className="btn btn-neon" href={item.downloadUrl}>Download</a>
-              )}
-              {item.status === "REJECTED" && <span className="muted small">Not approved</span>}
-            </div>
-          ))}
-          {downloads.data && downloads.data.items.length === 0 && <EmptyState title="No download requests" body="Request a download from any production that allows it." />}
-          {downloads.loading && <Loading label="Loading requests…" />}
-        </div>
-      )}
-
-      {tab === "comments" && (
-        <div className="library-list">
-          {data?.comments.map((comment) => (
-            <div key={comment.id} className="comment-history">
-              <p>{comment.body}</p>
-              <small className="muted">On <Link href={`/watch/${comment.production.id}`}>{comment.production.title}</Link> · {fmtDateTime(comment.createdAt)}</small>
-            </div>
-          ))}
-          {data && data.comments.length === 0 && <EmptyState title="No comments yet" body="Comments you post appear here." />}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Personalization                                                            */
-/* -------------------------------------------------------------------------- */
-
-type InterestsData = {
-  interests: Array<{ id: string; category: string; weight: number }>;
-  categories: Array<{ category: string; count: number }>;
-  optOut: boolean;
-};
-
-export function PersonalizePage() {
-  const { user, toast, refresh } = useApp();
-  const { data, loading, error, reload } = useApiData<InterestsData>(user ? "/api/interests" : null);
-  const recs = useApiData<{ optedOut: boolean; sections: RecSection[] }>(user ? "/api/recommendations" : null);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [optOut, setOptOut] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!data) return;
-    setSelected(data.interests.map((interest) => interest.category));
-    setOptOut(data.optOut);
-  }, [data]);
-
-  if (!user) {
-    return <div className="page"><EmptyState title="Personalized recommendations" body="Sign in to receive an individual recommendation experience." action={<Link href="/login" className="btn btn-neon">Sign in</Link>} /></div>;
-  }
-
-  const toggleCategory = (category: string) => {
-    setSelected((previous) => previous.includes(category) ? previous.filter((value) => value !== category) : [...previous, category]);
-  };
-
-  const save = async () => {
-    setBusy(true);
-    try {
-      await api("/api/interests", { method: "PUT", body: JSON.stringify({ categories: selected, optOut }) });
-      toast("Personalization updated.", "success");
-      await Promise.all([reload(), recs.reload(), refresh()]);
-    } catch (caught) {
-      toast(caught instanceof Error ? caught.message : "Could not save interests.", "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const clear = async (what: "history" | "interests" | "all") => {
-    setBusy(true);
-    try {
-      await api("/api/personalization/clear", { method: "POST", body: JSON.stringify({ what }) });
-      toast("Personalization data cleared.", "success");
-      await Promise.all([reload(), recs.reload()]);
-    } catch (caught) {
-      toast(caught instanceof Error ? caught.message : "Could not clear data.", "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <span className="eyebrow">Personal AI</span>
-          <h1>Your recommendation profile</h1>
-        </div>
-      </header>
-
-      {loading && <Loading label="Loading your interests…" />}
-      {error && <ErrorState message={error} retry={reload} />}
-
-      <section className="settings-card">
-        <div className="section-head small">
-          <h2>Favorite categories</h2>
-          <p className="muted">Select what you enjoy. Remove anything you do not want.</p>
-        </div>
-        <div className="chip-wrap">
-          {data?.categories.map((row) => (
-            <button key={row.category} type="button" className={cx("chip", selected.includes(row.category) && "active")} onClick={() => toggleCategory(row.category)}>
-              {row.category} <small>{row.count}</small>
-            </button>
-          ))}
-          {data?.categories.length === 0 && <p className="muted small">No categories exist until productions are published.</p>}
-        </div>
-        <label className="toggle-row">
-          <input type="checkbox" checked={optOut} onChange={(event) => setOptOut(event.target.checked)} />
-          <span>Disable personalized recommendations</span>
-        </label>
-        <div className="button-row">
-          <button type="button" className="btn btn-neon" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save personalization"}</button>
-          <button type="button" className="btn" onClick={() => clear("history")} disabled={busy}>Clear viewing history</button>
-          <button type="button" className="btn" onClick={() => clear("interests")} disabled={busy}>Reset interests</button>
-          <button type="button" className="btn danger" onClick={() => clear("all")} disabled={busy}>Reset everything</button>
-        </div>
-      </section>
-
-      {recs.data?.optedOut && <p className="notice-text">Personalization is disabled. Re-enable it above to see tailored sections.</p>}
-      {recs.data?.sections.map((section) => <Shelf key={section.key} section={section} />)}
-
-      <MusicNote />
-    </div>
-  );
-}
-
-function MusicNote() {
-  const { music } = useApp();
-  return (
-    <div className="notice subtle">
-      <Icon name="music" />
-      <div>
-        <strong>Portfolio soundtrack</strong>
-      </div>
-      <button type="button" className="btn" onClick={music.openLibrary}>Choose music</button>
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* 404                                                                        */
-/* -------------------------------------------------------------------------- */
 
 export function NotFound() {
   return (
     <div className="page">
-      <EmptyState
-        title="Page not found"
-        body="The page you requested does not exist on GAD'S PORTFOLIO."
-        action={<Link href="/" className="btn btn-neon">Back to home</Link>}
-      />
+      <EmptyState title="Page not found" body="The page you requested does not exist." action={<Link href="/" className="btn btn-neon">Go to portfolio</Link>} />
+    </div>
+  );
+}
+
+export function LibraryPage() {
+  const { user } = useApp();
+  const { data, loading, error, reload } = useApiData<{ items: Item[] }>(user ? "/api/library" : null);
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <span className="eyebrow">Library</span>
+          <h1>Your saved items</h1>
+        </div>
+      </div>
+      {!user && <EmptyState title="Sign in to use your library" body="Your liked and saved productions appear here." action={<Link href="/login" className="btn btn-neon">Sign in</Link>} />}
+      {user && loading && <Loading label="Loading library..." />}
+      {user && error && <ErrorState message={error} retry={reload} />}
+      {user && !loading && !error && !data?.items?.length && <EmptyState title="Your library is empty" body="Like or save productions to find them here." action={<Link href="/home" className="btn btn-neon">Browse productions</Link>} />}
+      {user && !!data?.items?.length && (
+        <div className="video-grid">
+          {data.items.map((item) => <ProductionCard key={item.id} production={item} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PersonalizePage() {
+  return (
+    <div className="page">
+      <EmptyState title="Personalization unavailable" body="This feature is not available." action={<Link href="/home" className="btn btn-neon">Browse productions</Link>} />
     </div>
   );
 }

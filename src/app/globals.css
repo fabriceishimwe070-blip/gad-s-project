@@ -481,6 +481,41 @@ button-row.center { justify-content: center; }
 }
 
 .app-main { flex: 1; min-width: 0; }
+
+/* Public portfolio landing: full-page experience with no application sidebar.
+   Signed-in members are taken to /home, where the full app shell returns. */
+.portfolio-landing {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 620px at 88% -12%, color-mix(in srgb, var(--glow) 9%, transparent), transparent 70%),
+    var(--bg);
+}
+.portfolio-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: var(--topbar-height);
+  padding: 10px clamp(16px, 4vw, 48px);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+}
+.portfolio-brand { text-decoration: none; }
+.portfolio-topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.portfolio-topbar-actions .btn { padding: 8px 14px; font-size: 0.8rem; }
+.portfolio-main { flex: 1; min-width: 0; width: 100%; }
+@media (max-width: 640px) {
+  .portfolio-topbar { padding: 10px 16px; }
+  .portfolio-topbar-actions { gap: 6px; }
+  .portfolio-topbar-actions .btn { padding: 7px 10px; font-size: 0.72rem; }
+}
+
 .page {
   width: 100%;
   max-width: var(--max-width);

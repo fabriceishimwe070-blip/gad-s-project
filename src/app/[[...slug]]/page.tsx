@@ -3,13 +3,11 @@
 import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import {
-  AudioPage,
   GalleryPage,
-  HomePage,
   HighlightsPage,
+  HomePage,
   LibraryPage,
   NotFound,
-  FollowingPage,
   PersonalizePage,
   SearchPage,
   SectionListPage,
@@ -18,6 +16,7 @@ import {
   WatchPage,
 } from "@/components/Public";
 import { PortfolioPage, PortfolioSectionPage, PortfolioEditor } from "@/components/Portfolio";
+import { useApp } from "@/components/Shell";
 import {
   AdminPage,
   AuthPage,
@@ -39,12 +38,18 @@ export default function Page() {
 
 function RouteView() {
   const pathname = usePathname();
+  const { user, ready } = useApp();
   const segments = pathname.split("/").filter(Boolean);
   const [first, second] = segments;
 
-  if (!first) return <HomePage />;
+  if (!first) return <PortfolioPage />;
 
   switch (first) {
+    case "home":
+      // The productions home is private: visitors see the public portfolio instead.
+      if (!ready) return <div className="page"><div className="state-box"><span className="spinner" /><p>Loading…</p></div></div>;
+      if (!user) return <AuthPage />;
+      return <HomePage />;
     case "highlights":
       return <HighlightsPage />;
     case "shorts":
@@ -56,13 +61,11 @@ function RouteView() {
     case "images":
       return <GalleryPage />;
     case "following":
-      return <FollowingPage />;
     case "audio":
-      return <AudioPage />;
-    case "search":
-      return <SearchPage />;
     case "live":
       return <NotFound />;
+    case "search":
+      return <SearchPage />;
     case "portfolio":
       return second ? <PortfolioSectionPage slug={decodeURIComponent(second)} /> : <PortfolioPage />;
     case "watch":

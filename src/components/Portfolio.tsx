@@ -286,7 +286,7 @@ function PortfolioDraftBanner({ onPublished, setError }: { onPublished: () => Pr
   const [publishing, setPublishing] = useState(false);
   return (
     <div className="draft-banner">
-      <span><Icon name="eye" size={16} /> Draft preview — visitors cannot see this portfolio until you publish it.</span>
+      <span><Icon name="eye" size={16} /> Draft preview ΓÇö visitors cannot see this portfolio until you publish it.</span>
       <div>
         <Link href="/studio/portfolio" className="btn btn-neon">Open editor</Link>
         <button
@@ -306,7 +306,7 @@ function PortfolioDraftBanner({ onPublished, setError }: { onPublished: () => Pr
             }
           }}
         >
-          {publishing ? "Publishing…" : "Publish now"}
+          {publishing ? "PublishingΓÇª" : "Publish now"}
         </button>
       </div>
     </div>
@@ -414,7 +414,7 @@ function PortfolioGuards({
   owner: boolean;
   published: boolean;
 }) {
-  if (loading) return <div className="page"><Loading label="Opening the portfolio…" /></div>;
+  if (loading) return <div className="page"><Loading label="Opening the portfolioΓÇª" /></div>;
   if (error) return <div className="page"><ErrorState message={error} retry={load} /></div>;
   if (!published && !owner) {
     return (
@@ -445,7 +445,7 @@ export function PortfolioPage() {
   const byId = new Map(data.productions.map((item) => [item.id, item]));
   const contact = sections.find((section) => section.kind === "contact");
   const heroContent = hero ? contentOf(hero) : {};
-  const overviewTitle = text(heroContent.name, "Ishimwe Fabrice");
+  const overviewTitle = text(heroContent.name, "Shingiro Gad");
   const overviewSummary = text(heroContent.intro).slice(0, 180) || "The introduction, featured work and every portfolio chapter in one place.";
 
   return (
@@ -466,15 +466,14 @@ export function PortfolioPage() {
         <section className="portfolio-hero">
           <div className="portfolio-hero-copy">
             <span className="eyebrow">Professional portfolio</span>
-            <h1>Ishimwe Fabrice</h1>
+            <h1>Shingiro Gad</h1>
             <p className="hero-title">Filmmaker · Photographer · Creative Technologist</p>
             {owner && <Link href="/studio/portfolio" className="btn btn-neon">Build the hero section</Link>}
           </div>
         </section>
       )}
 
-      <PortfolioMusicBar audioItems={audioItems} />
-
+    
       <section className="portfolio-hub" aria-labelledby="portfolio-hub-title">
         <div className="portfolio-hub-head">
           <span className="eyebrow">Explore the portfolio</span>
@@ -596,7 +595,7 @@ export function PortfolioSectionPage({ slug }: { slug: string }) {
 
 function PortfolioHero({ section, owner, contactHref }: { section: PortfolioSectionData; owner: boolean; contactHref?: string }) {
   const content = contentOf(section);
-  const name = text(content.name, "Ishimwe Fabrice");
+  const name = text(content.name, "Shingiro Gad");
   const title = text(content.title, "Filmmaker · Photographer · Creative Technologist");
   const intro = text(content.intro);
   const email = text(content.email);
@@ -634,7 +633,7 @@ function PortfolioHero({ section, owner, contactHref }: { section: PortfolioSect
           y={numberValue(content.photoY, 50)}
           alt={name}
         />
-        <span className="photo-caption">Ishimwe Fabrice · GAD'S PORTFOLIO</span>
+        <span className="photo-caption">Shingiro Gad · GAD'S PORTFOLIO</span>
       </div>
     </section>
   );
@@ -713,7 +712,7 @@ function PortfolioSectionView({
             <article className="timeline-item" key={index}>
               <span className="timeline-dot" />
               <div>
-                <span className="timeline-date">{text(entry.start)}{text(entry.end) ? ` — ${text(entry.end)}` : ""}</span>
+                <span className="timeline-date">{text(entry.start)}{text(entry.end) ? ` ΓÇö ${text(entry.end)}` : ""}</span>
                 <h3>{text(entry.position, text(entry.qualification, "Entry"))}</h3>
                 <p className="timeline-org">{text(entry.organization)}</p>
                 {text(entry.description) && <p className="muted">{text(entry.description)}</p>}
@@ -1008,7 +1007,7 @@ function ContactSection({ content }: { content: Content }) {
               <label className="field"><span>Name</span><input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} /></label>
               <label className="field"><span>Email</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} /></label>
               <label className="field"><span>Message</span><textarea rows={4} value={body} onChange={(event) => setBody(event.target.value)} required maxLength={4000} /></label>
-              <button type="submit" className="btn btn-neon" disabled={busy}>{busy ? "Sending…" : "Send message"}</button>
+              <button type="submit" className="btn btn-neon" disabled={busy}>{busy ? "SendingΓÇª" : "Send message"}</button>
             </>
           )}
         </form>
@@ -1039,7 +1038,7 @@ const KINDS = [
 
 function defaultContent(kind: string): Content {
   switch (kind) {
-    case "hero": return { name: "Ishimwe Fabrice", title: "Filmmaker · Photographer · Creative Technologist", intro: "", photo: "", background: "", photoShape: "circle", photoZoom: 1, photoX: 50, photoY: 50, email: "", instagram: "", facebook: "", website: "" };
+    case "hero": return { name: "Shingiro Gad", title: "Filmmaker · Photographer · Creative Technologist", intro: "", photo: "", background: "", photoShape: "circle", photoZoom: 1, photoX: 50, photoY: 50, email: "", instagram: "", facebook: "", website: "" };
     case "about": return { heading: "About Me", paragraphs: [], image: "", imageShape: "rounded" };
     case "skills": return { heading: "Skills & Expertise", groups: [{ name: "Technical skills", items: [{ name: "", description: "", level: 80 }] }] };
     case "education": return { heading: "Education", entries: [{ organization: "", qualification: "", start: "", end: "", description: "" }] };
@@ -1087,7 +1086,7 @@ function FileButton({
   };
   return (
     <>
-      <button type="button" className="btn small" onClick={choose} disabled={busy}>{busy ? "Uploading…" : label}</button>
+      <button type="button" className="btn small" onClick={choose} disabled={busy}>{busy ? "UploadingΓÇª" : label}</button>
       <input ref={inputRef} type="file" accept={accept} onChange={onChange} hidden />
     </>
   );
@@ -1188,7 +1187,7 @@ export function PortfolioEditor() {
   };
 
   const remove = async (section: PortfolioSectionData) => {
-    if (!window.confirm(`Remove the “${section.title}” section? The published snapshot will also be removed.`)) return;
+    if (!window.confirm(`Remove the ΓÇ£${section.title}ΓÇ¥ section? The published snapshot will also be removed.`)) return;
     try {
       await api(`/api/portfolio?id=${encodeURIComponent(section.id)}`, { method: "DELETE" });
       setSections((previous) => previous.filter((item) => item.id !== section.id));
@@ -1269,7 +1268,7 @@ export function PortfolioEditor() {
         </div>
       </header>
 
-      {loading && <Loading label="Loading editor…" />}
+      {loading && <Loading label="Loading editorΓÇª" />}
       {error && <ErrorState message={error} retry={load} />}
 
       {!loading && !error && (
@@ -1283,7 +1282,7 @@ export function PortfolioEditor() {
               {sections.map((section, index) => (
                 <div key={section.id} className={cx("editor-section-item", section.id === selectedId && "active", !section.visible && "hidden-section")}>
                   <button type="button" className="editor-section-name" onClick={() => setSelectedId(section.id)}>
-                    <span className="drag-dots">⋮⋮</span>
+                    <span className="drag-dots">Γï«Γï«</span>
                     <span>
                       <strong>{section.title}</strong>
                       <small>{section.kind}{section.published ? " · published" : " · draft"}</small>
@@ -1317,7 +1316,7 @@ export function PortfolioEditor() {
                     <p className="muted small">Section type: {selected.kind} · {selected.published ? "has a published snapshot" : "draft only"}</p>
                   </div>
                   <div className="button-row">
-                    <button type="button" className="btn btn-neon" onClick={saveSection} disabled={busy}>{busy ? "Saving…" : "Save draft"}</button>
+                    <button type="button" className="btn btn-neon" onClick={saveSection} disabled={busy}>{busy ? "SavingΓÇª" : "Save draft"}</button>
                   </div>
                 </div>
                 <div className="editor-form">
@@ -1407,7 +1406,7 @@ function SectionEditor({
                 {SHAPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
-            <label className="range-field"><span>Zoom {Number(content.photoZoom || 1).toFixed(2)}×</span><input type="range" min={1} max={2.5} step={0.01} value={numberValue(content.photoZoom, 1)} onChange={(event) => set({ photoZoom: Number(event.target.value) })} /></label>
+            <label className="range-field"><span>Zoom {Number(content.photoZoom || 1).toFixed(2)}├ù</span><input type="range" min={1} max={2.5} step={0.01} value={numberValue(content.photoZoom, 1)} onChange={(event) => set({ photoZoom: Number(event.target.value) })} /></label>
             <label className="range-field"><span>Horizontal position {numberValue(content.photoX, 50)}%</span><input type="range" min={0} max={100} value={numberValue(content.photoX, 50)} onChange={(event) => set({ photoX: Number(event.target.value) })} /></label>
             <label className="range-field"><span>Vertical position {numberValue(content.photoY, 50)}%</span><input type="range" min={0} max={100} value={numberValue(content.photoY, 50)} onChange={(event) => set({ photoY: Number(event.target.value) })} /></label>
           </div>

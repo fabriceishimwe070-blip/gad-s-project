@@ -546,14 +546,12 @@ export function Icon({ name, size = 20, className }: { name: keyof typeof ICONS 
 /* -------------------------------------------------------------------------- */
 
 const NAV = [
-  { href: "/", label: "Home", icon: "home" },
+  { href: "/", label: "Portfolio", icon: "portfolio" },
+  { href: "/home", label: "Productions", icon: "home" },
   { href: "/shorts", label: "Shorts", icon: "highlights" },
   { href: "/videos", label: "Long videos", icon: "video" },
   { href: "/images", label: "Images", icon: "image" },
-  { href: "/following", label: "Following", icon: "star" },
   { href: "/documentaries", label: "Documentaries", icon: "documentary" },
-  { href: "/audio", label: "Audio", icon: "audio" },
-  { href: "/portfolio", label: "Portfolio", icon: "portfolio" },
   { href: "/library", label: "Library", icon: "library" },
 ];
 
@@ -651,11 +649,12 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
   };
 
   const isOwner = app.user?.role === "OWNER";
+  const isPortfolio = pathname === "/" || pathname.startsWith("/portfolio");
   const immersive = pathname === "/shorts" || pathname === "/highlights";
   const marqueeText = app.theme.marqueeText.replace(/\s+/g, " ").trim();
   const marqueeImage = app.theme.marqueeImage.trim();
   const marqueeReady = Boolean(marqueeText || marqueeImage);
-  const showMarquee = app.theme.marqueeEnabled && marqueeReady && pathname !== "/" && !immersive && !pathname.startsWith("/watch/") && !pathname.startsWith("/studio") && pathname !== "/login" && pathname !== "/settings" && pathname !== "/admin";
+  const showMarquee = app.theme.marqueeEnabled && marqueeReady && pathname !== "/" && !isPortfolio && !immersive && !pathname.startsWith("/watch/") && !pathname.startsWith("/studio") && pathname !== "/login" && pathname !== "/settings" && pathname !== "/admin";
 
   useEffect(() => {
     const key = `gad-scroll:${pathname}`;
@@ -684,6 +683,64 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
+
+  if (isPortfolio) {
+    return (
+      <>
+        <div className="portfolio-landing">
+          <header className="portfolio-topbar">
+            <Link href="/" className="brand portfolio-brand" aria-label="GAD'S PORTFOLIO home">
+              <span className="brand-mark">G</span>
+              <span className="brand-text">
+                <strong>GAD&apos;S</strong>
+                <small>PORTFOLIO</small>
+              </span>
+            </Link>
+            <div className="portfolio-topbar-actions">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => app.setMode(app.resolvedMode === "dark" ? "light" : "dark")}
+                aria-label={`Switch to ${app.resolvedMode === "dark" ? "light" : "dark"} theme`}
+                title={app.resolvedMode === "dark" ? "Light theme" : "Dark theme"}
+              >
+                <Icon name={app.resolvedMode === "dark" ? "sun" : "moon"} size={18} />
+              </button>
+              {app.user ? (
+                <>
+                  <Link href="/home" className="btn">Home</Link>
+                  <Link href="/library" className="btn">Library</Link>
+                  {isOwner && (
+                    <>
+                      <Link href="/studio" className="btn btn-neon">Studio</Link>
+                      <Link href="/studio/portfolio" className="btn">Portfolio Editor</Link>
+                      <Link href="/settings" className="btn">Settings</Link>
+                    </>
+                  )}
+                  <button type="button" className="btn" onClick={() => void logout()}>Sign out</button>
+                </>
+              ) : (
+                <Link href="/login" className="btn btn-neon">Sign in</Link>
+              )}
+            </div>
+          </header>
+          {!app.dbConnected && app.ready && (
+            <div className="db-banner" role="alert">
+              <span><strong>Reconnecting…</strong></span>
+              <button type="button" className="btn small" onClick={() => void app.refresh()}>Retry</button>
+            </div>
+          )}
+          <main className="portfolio-main">{children}</main>
+        </div>
+        <MouseTrail />
+        <div className="toast-stack" aria-live="polite">
+          {toasts.map((item) => (
+            <div key={item.id} className={cx("toast", item.tone)}>{item.message}</div>
+          ))}
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -908,7 +965,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
 function MusicDock() {
   const { music, theme } = useApp();
   const pathname = usePathname();
-  const visible = Boolean(music.current) && (music.playing || pathname === "/portfolio" || pathname === "/audio");
+  const visible = Boolean(music.current) && music.playing;
   if (!visible) return null;
   return (
     <div className="music-dock" role="region" aria-label="Music player">
