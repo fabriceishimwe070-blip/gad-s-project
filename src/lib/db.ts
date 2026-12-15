@@ -1,5 +1,5 @@
 /**
- * GAD'S PORTFOLIO - server data layer.
+ * GadMediaHouse - server data layer.
  * Prisma client, theme, storage, notifications, activity logs and the
  * personalized recommendation engine.
  *

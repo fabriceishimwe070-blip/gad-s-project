@@ -1,5 +1,5 @@
 /**
- * GAD'S PORTFOLIO - shared client types and API helpers.
+ * GadMediaHouse - shared client types and API helpers.
  */
 
 export type Role = "OWNER" | "VISITOR";

@@ -1,5 +1,5 @@
 /**
- * GAD'S PORTFOLIO - safe, idempotent database seed.
+ * GadMediaHouse - safe, idempotent database seed.
  * Creates (or updates) the single owner account, the default theme,
  * and the portfolio section scaffold. It never drops or truncates data.
  *
@@ -159,7 +159,7 @@ async function main() {
     await prisma.siteSetting.create({
       data: {
         key: "site",
-        value: { name: "GAD'S PORTFOLIO", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
+        value: { name: "GadMediaHouse", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
       },
     });
   }
@@ -169,9 +169,9 @@ async function main() {
     if (existing === 0) {
       const demo = [
         {
-          slug: "welcome-to-gads-portfolio",
+          slug: "welcome-to-gadmediahouse",
           type: "VIDEO" as const,
-          title: "Welcome to GAD'S PORTFOLIO",
+          title: "Welcome to GadMediaHouse",
           description: "A short introduction to the platform and the work published here.",
           category: "Introduction",
           featured: true,

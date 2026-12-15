@@ -61,13 +61,18 @@ Last updated: 2026-12-15
 - Font choices are normalized in `src/lib/db.ts`, saved with the existing theme row, and applied through `--pf-button-font`, `--pf-heading-font` and `--pf-body-font` to `/`, `/portfolio` and `/portfolio/<slug>`.
 - Current saved fonts: buttons `Playfair Display`, headings `Montserrat`, content `Lato`.
 - Contact methods (email/phone/social links) and the contact form submit button now use the same styled `.btn` appearance as the email button.
-- Public video labels were renamed: `Long videos` → `Creative videos`, `Shorts` → `Highlights videos`, `Documentaries` → `Documentary videos`. Routes and media types remain unchanged for compatibility.
+- Public video labels were renamed: `Long videos` → `Creative videos`, `Shorts` → `Highlights videos`, `Documentaries` → `Documentary videos`, and `Images` → `PictureMemories`. Routes and media types remain unchanged for compatibility.
 
 ### Playback resilience
 - Autoplaying feed previews now use an `IntersectionObserver`, limit concurrent streams to three, prioritise visible videos with `preload="auto"`, pause off-screen videos, and retry briefly after buffering interruptions.
 - If a preview media request fails, the thumbnail poster remains visible instead of leaving a broken video frame.
 - Highlight/short playback uses the same retry helper, and the watch page buffers the current source ahead with `preload="auto"` plus a non-blocking “Buffering…” status.
 - Local uploaded media continues to use HTTP range responses and immutable cache headers, so scrubbing and repeat playback do not re-download the file.
+
+### Brand rename to GadMediaHouse
+- All visible `GAD'S PORTFOLIO` / `Gad's Portfolio` text, page metadata, marketing copy, owner-facing labels, code comments and package/docs identifiers now use `GadMediaHouse`.
+- Both application shells render a single `GadMediaHouse` wordmark; the `Made by Programmer Ishimwe Fabrice` credit is unchanged.
+- The saved site setting name and the seeded introduction production title/slug were updated with non-destructive Prisma updates; no schema changes or migrations were made.
 
 ### Verification performed
 - `npx tsc --noEmit` passes.

@@ -376,7 +376,7 @@ export function ProductionCard({ production, autoplay = false, vertical = false 
         <span className="owner-avatar">{production.type === "IMAGE" ? <Icon name="image" size={15} /> : <span>G</span>}</span>
         <div className="card-text">
           <h3>{production.title}</h3>
-          <p className="owner-line">GAD'S PORTFOLIO</p>
+          <p className="owner-line">GadMediaHouse</p>
           <p className="meta-line">
             {fmtCount(production.viewCount)} views · {fmtDate(production.publishedAt)}
             {production.docLength ? ` · ${production.docLength === "LONG" ? "Creative" : "Highlight"}` : ""}
@@ -397,7 +397,7 @@ export function ProductionRow({ item }: { item: Item }) {
       </div>
       <div>
         <strong>{item.title}</strong>
-        <p className="muted small">GAD'S PORTFOLIO · {fmtCount(item.viewCount)} views</p>
+        <p className="muted small">GadMediaHouse · {fmtCount(item.viewCount)} views</p>
         <p className="muted small">{fmtDate(item.publishedAt)}{item.category ? ` · ${item.category}` : ""}</p>
       </div>
     </Link>
@@ -467,7 +467,7 @@ export function HomePage() {
         <Link href="/" className="chip active">All</Link>
         <Link href="/shorts" className="chip"><Icon name="highlights" size={14} /> Highlights videos</Link>
         <Link href="/videos" className="chip">Creative videos</Link>
-        <Link href="/images" className="chip">Images</Link>
+        <Link href="/images" className="chip">PictureMemories</Link>
         <Link href="/images?collection=Fashion" className="chip">Fashion</Link>
         <Link href="/images?collection=Commercial" className="chip">Commercial</Link>
         <Link href="/images?collection=Sports" className="chip">Sports</Link>
@@ -476,7 +476,7 @@ export function HomePage() {
       <div className="home-head">
         <div>
           <h1>Recommended</h1>
-          <p className="muted small">Latest uploads from GAD'S PORTFOLIO</p>
+          <p className="muted small">Latest uploads from GadMediaHouse</p>
         </div>
         <div className="home-sort" role="tablist" aria-label="Sort creative videos">
           {HOME_SORTS.map((option) => (
@@ -599,7 +599,7 @@ export function SearchPage() {
       <header className="page-head">
         <div>
           <span className="eyebrow">Search & discovery</span>
-          <h1>{q ? `Results for “${q}”` : "Search GAD'S PORTFOLIO"}</h1>
+          <h1>{q ? `Results for “${q}”` : "Search GadMediaHouse"}</h1>
         </div>
       </header>
 
@@ -620,7 +620,7 @@ export function SearchPage() {
           <option value="VIDEO">Videos</option>
           <option value="DOCUMENTARY">Documentary videos</option>
           <option value="HIGHLIGHT">Highlights videos</option>
-          <option value="IMAGE">Images</option>
+          <option value="IMAGE">PictureMemories</option>
         </select>
         <select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter by category">
           <option value="ALL">All categories</option>
@@ -1195,7 +1195,7 @@ export function WatchPage({ id }: { id: string }) {
       : production.type === "HIGHLIGHT"
         ? { href: "/shorts", label: "Highlights videos" }
         : production.type === "IMAGE"
-          ? { href: "/images", label: "Images" }
+          ? { href: "/images", label: "PictureMemories" }
           : { href: "/videos", label: "Creative videos" };
   const description = production.description || "No description has been added.";
   const longDescription = description.length > 180;
@@ -1272,7 +1272,7 @@ export function WatchPage({ id }: { id: string }) {
             <div className="watch-channel">
               <span className="owner-avatar watch-avatar"><span>G</span></span>
               <div className="watch-channel-copy">
-                <strong>GAD'S PORTFOLIO</strong>
+                <strong>GadMediaHouse</strong>
                 <p className="muted small">Ishimwe Fabrice</p>
               </div>
               <div className="watch-channel-actions">
@@ -1330,7 +1330,7 @@ export function WatchPage({ id }: { id: string }) {
             <h3>Explore</h3>
             <div className="watch-about-links">
               <Link href="/highlights">Highlights</Link>
-              <Link href="/images">Photography</Link>
+              <Link href="/images">PictureMemories</Link>
               <Link href="/portfolio">Portfolio</Link>
             </div>
           </div>
@@ -1372,7 +1372,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const item = production;
-  const tag = (item.category || "GAD'S").replace(/[^a-zA-Z0-9]+/g, "");
+  const tag = (item.category || "GadMediaHouse").replace(/[^a-zA-Z0-9]+/g, "");
 
   useEffect(() => {
     const video = ref.current;
@@ -1466,7 +1466,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
         </div>
 
         <div className="short-info">
-          <span className="short-owner"><span className="owner-avatar"><span>G</span></span> GAD'S PORTFOLIO</span>
+          <span className="short-owner"><span className="owner-avatar"><span>G</span></span> GadMediaHouse</span>
           <h2>{item.title}</h2>
           <p>{item.description || item.category}</p>
           <div className="short-tags">
@@ -1576,7 +1576,7 @@ export function GalleryPage() {
   const items = collection === "ALL" ? scoped : scoped.filter((item) => photoCollection(item) === collection);
   const open = openIndex !== null ? items[openIndex] : null;
   const openAt = (item: Item) => setOpenIndex(items.findIndex((entry) => entry.id === item.id));
-  const handle = ((config.site.name || "GAD'S PORTFOLIO").toLowerCase().replace(/[^a-z0-9]+/g, "") || "gadsportfolio");
+  const handle = ((config.site.name || "GadMediaHouse").toLowerCase().replace(/[^a-z0-9]+/g, "") || "gadmediahouse");
   const avatar = all.find((item) => item.thumbnailUrl)?.thumbnailUrl || all.find((item) => item.mediaUrl)?.mediaUrl || "";
   const posts = feed.total || all.length;
 
@@ -1639,11 +1639,11 @@ export function GalleryPage() {
             <span><strong>{tagged.length}</strong> tagged</span>
           </div>
           <p className="ig-name">{config.site.ownerName || "Ishimwe Fabrice"}</p>
-          <p className="ig-bio">{config.site.tagline || "GAD'S PORTFOLIO"}</p>
+          <p className="ig-bio">{config.site.tagline || "GadMediaHouse"}</p>
         </div>
       </header>
 
-      <nav className="ig-tabs" aria-label="Image sections">
+      <nav className="ig-tabs" aria-label="PictureMemories sections">
         <button type="button" className={cx(tab === "posts" && "active")} aria-selected={tab === "posts"} onClick={() => { setTab("posts"); setOpenIndex(null); }}>
           <Icon name="image" size={16} /> Posts
         </button>
@@ -1660,10 +1660,10 @@ export function GalleryPage() {
         ))}
       </div>
 
-      {feed.loading && all.length === 0 && <Loading label="Loading images…" />}
+      {feed.loading && all.length === 0 && <Loading label="Loading PictureMemories…" />}
       {feed.error && <ErrorState message={feed.error} retry={feed.load} />}
       {!feed.loading && !feed.error && items.length === 0 && (
-        <EmptyState title={tab === "tagged" ? "No tagged posts yet." : "No images published yet."} />
+        <EmptyState title={tab === "tagged" ? "No tagged posts yet." : "No PictureMemories published yet."} />
       )}
       {!feed.error && items.length > 0 && renderGrid(items)}
 

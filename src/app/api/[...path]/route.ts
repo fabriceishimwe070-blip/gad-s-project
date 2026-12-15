@@ -1,5 +1,5 @@
 /**
- * GAD'S PORTFOLIO - API.
+ * GadMediaHouse - API.
  * One route handler for the whole application, grouped by feature.
  * Every owner-only operation is authorized on the server.
  */
@@ -299,7 +299,7 @@ async function homeData(user: SessionUser | null) {
     const selected = take(items, limit);
     if (selected.length) sections.push({ key, title, reason, items: selected });
   };
-  add("latest", "Latest Productions", "The most recent work published on GAD'S PORTFOLIO.", latest, 12);
+  add("latest", "Latest Productions", "The most recent work published on GadMediaHouse.", latest, 12);
   add("trending", "Trending Now", "The most viewed published productions.", trending, 10);
   add("documentaries", "Documentary videos", "Short and long-form documentary work.", documentaries, 8);
   add("highlights", "Highlights videos", "Short vertical moments.", highlights, 8);
@@ -486,7 +486,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         streamingConfigured: false,
         livekitMissing: [],
         maxUploadMb: uploadLimitMb(),
-        site: site?.value || { name: "GAD'S PORTFOLIO", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
+        site: site?.value || { name: "GadMediaHouse", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
         portfolioPublished: Boolean((portfolio?.value as Record<string, unknown> | null)?.published),
       },
     });

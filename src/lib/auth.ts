@@ -1,5 +1,5 @@
 /**
- * GAD'S PORTFOLIO - authentication, sessions and tokens.
+ * GadMediaHouse - authentication, sessions and tokens.
  * Server-only. Every owner operation is authorized here, never in the UI.
  */
 import { cookies } from "next/headers";

@@ -480,7 +480,7 @@ export function AuthPage() {
         body: JSON.stringify({ email, password, name }),
       });
       await refresh();
-      toast("Account created. Welcome to GAD'S PORTFOLIO.", "success");
+      toast("Account created. Welcome to GadMediaHouse.", "success");
       router.replace("/");
     });
   };
@@ -491,7 +491,7 @@ export function AuthPage() {
         <div className="auth-brand">
           <span className="brand-mark large">G</span>
           <div>
-            <span className="eyebrow">GAD'S PORTFOLIO</span>
+            <span className="eyebrow">GadMediaHouse</span>
             <h1>{mode === "owner" ? "Owner sign in" : viewerMode === "signin" ? "Viewer sign in" : "Create viewer account"}</h1>
           </div>
         </div>
@@ -618,7 +618,7 @@ function StudioDashboard() {
       <PageHead
         eyebrow="Creator studio"
         title={`Welcome${user?.name ? `, ${user.name}` : ""}`}
-        subtitle="Everything published, requested and discussed on GAD'S PORTFOLIO."
+        subtitle="Everything published, requested and discussed on GadMediaHouse."
       >
         <Link href="/studio/upload" className="btn btn-neon"><Icon name="plus" size={16} /> New production</Link>
         <Link href="/studio/portfolio" className="btn"><Icon name="portfolio" size={16} /> Portfolio editor</Link>
@@ -1962,7 +1962,7 @@ function SettingsInner() {
           <section className="panel preview-panel">
             <div className="panel-head"><h2>Live preview</h2></div>
             <div className="preview-card">
-              <span className="eyebrow"><span className="live-dot on" /> GAD'S PORTFOLIO</span>
+              <span className="eyebrow"><span className="live-dot on" /> GadMediaHouse</span>
               <h3>Stories worth keeping.</h3>
               <div className="button-row">
                 <button type="button" className="btn btn-neon">Primary action</button>

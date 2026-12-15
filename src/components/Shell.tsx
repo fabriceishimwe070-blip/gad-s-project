@@ -138,7 +138,7 @@ const DAYPART_THEMES: Record<Daypart, Partial<ThemeConfig>> = {
 };
 
 export type ColorMode = "auto" | "light" | "dark";
-const COLOR_MODE_KEY = "gads-color-mode";
+const COLOR_MODE_KEY = "gadmediahouse-color-mode";
 
 function resolvePalette(theme: ThemeConfig, preference: ColorMode) {
   const phase = currentDaypart();
@@ -203,7 +203,7 @@ const DEFAULT_CONFIG: SiteConfig = {
   streamingConfigured: false,
   livekitMissing: [],
   maxUploadMb: 51200,
-  site: { name: "GAD'S PORTFOLIO", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
+  site: { name: "GadMediaHouse", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
   portfolioPublished: false,
 };
 
@@ -599,7 +599,7 @@ const NAV = [
   { href: "/home", label: "Productions", icon: "home" },
   { href: "/shorts", label: "Highlights videos", icon: "highlights" },
   { href: "/videos", label: "Creative videos", icon: "video" },
-  { href: "/images", label: "Images", icon: "image" },
+  { href: "/images", label: "PictureMemories", icon: "image" },
   { href: "/documentaries", label: "Documentary videos", icon: "documentary" },
   { href: "/library", label: "Library", icon: "library" },
 ];
@@ -738,11 +738,10 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
       <>
         <div className="portfolio-landing">
           <header className="portfolio-topbar" data-pf-button-style={app.theme.buttonStyle}>
-            <Link href="/" className="brand portfolio-brand" aria-label="GAD'S PORTFOLIO home">
+            <Link href="/" className="brand portfolio-brand" aria-label="GadMediaHouse home">
               <span className="brand-mark">G</span>
               <span className="brand-text">
-                <strong>GAD&apos;S</strong>
-                <small>PORTFOLIO</small>
+                <strong>GadMediaHouse</strong>
               </span>
             </Link>
             <div className="portfolio-topbar-actions">
@@ -796,11 +795,10 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
       <div className={cx("app", collapsed && "sidebar-collapsed")}>
         <aside className={cx("sidebar", mobileOpen && "sidebar-open")} aria-label="Main navigation">
           <div className="sidebar-brand">
-            <Link href="/" className="brand" aria-label="GAD'S PORTFOLIO home">
+            <Link href="/" className="brand" aria-label="GadMediaHouse home">
               <span className="brand-mark">G</span>
               <span className="brand-text">
-                <strong>GAD&apos;S</strong>
-                <small>PORTFOLIO</small>
+                <strong>GadMediaHouse</strong>
               </span>
             </Link>
             <button type="button" className="icon-btn sidebar-close" onClick={() => setMobileOpen(false)} aria-label="Close menu">
@@ -870,7 +868,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
               <button type="button" className="icon-btn" onClick={toggleSidebar} aria-label="Toggle sidebar">
                 <Icon name="menu" />
               </button>
-              <Link href="/" className="topbar-logo">GAD'S PORTFOLIO</Link>
+              <Link href="/" className="topbar-logo">GadMediaHouse</Link>
             </div>
             <form className="search" onSubmit={submitSearch} role="search">
               <input
@@ -878,7 +876,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search cinema titles, creators, tags…"
-                aria-label="Search GAD'S PORTFOLIO"
+                aria-label="Search GadMediaHouse"
               />
               <button type="submit" aria-label="Search"><Icon name="search" size={18} /></button>
             </form>
@@ -988,7 +986,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
           <main className={cx("app-main", immersive && "app-main-immersive")}>{children}</main>
           {!immersive && (
             <footer className="site-footer">
-              <span>© {new Date().getFullYear()} GAD'S PORTFOLIO</span>
+              <span>© {new Date().getFullYear()} GadMediaHouse</span>
               <span>Made by Programmer Ishimwe Fabrice</span>
             </footer>
           )}
@@ -1023,7 +1021,7 @@ function MusicDock() {
       </div>
       <div className="music-info">
         <strong>{music.current?.title || "Select a track"}</strong>
-        <small>{music.current?.artist || "GAD'S PORTFOLIO"}</small>
+        <small>{music.current?.artist || "GadMediaHouse"}</small>
       </div>
       <div className="music-controls">
         <button type="button" className="icon-btn" onClick={music.prev} aria-label="Previous track"><Icon name="prev" size={18} /></button>
@@ -1084,7 +1082,7 @@ export function MusicLibraryModal() {
               <span className="music-row-cover">{track.thumbnailUrl ? <img src={track.thumbnailUrl} alt="" /> : <Icon name="music" size={18} />}</span>
               <span className="music-row-text">
                 <strong>{track.title}</strong>
-                <small>{track.artist || "GAD'S PORTFOLIO"} {track.duration ? `· ${formatTime(track.duration)}` : ""}</small>
+                <small>{track.artist || "GadMediaHouse"} {track.duration ? `· ${formatTime(track.duration)}` : ""}</small>
               </span>
               {track.isDefaultTrack && <span className="badge">Default</span>}
               <Icon name={music.current?.id === track.id && music.playing ? "pause" : "play"} size={18} />
