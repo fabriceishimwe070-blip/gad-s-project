@@ -450,7 +450,7 @@ export function InfiniteGrid({ base, empty = "No published productions yet." }: 
 /* Home                                                                       */
 /* -------------------------------------------------------------------------- */
 
-/** Long-form productions only. Shorts and photographs have their own feeds. */
+/** Long-form productions only. Event Highlight and The Visual Experience have their own feeds. */
 const LONG_FEED = "type=VIDEO,DOCUMENTARY&docLength=LONG&limit=18";
 const HOME_SORTS = [
   { key: "newest", label: "Latest" },
@@ -465,9 +465,9 @@ export function HomePage() {
     <div className="page home-page">
       <div className="home-chips">
         <Link href="/" className="chip active">All</Link>
-        <Link href="/shorts" className="chip"><Icon name="highlights" size={14} /> Highlights videos</Link>
+        <Link href="/shorts" className="chip"><Icon name="highlights" size={14} /> Event Highlight</Link>
         <Link href="/videos" className="chip">Creative videos</Link>
-        <Link href="/images" className="chip">PictureMemories</Link>
+        <Link href="/images" className="chip">The Visual Experience</Link>
         <Link href="/images?collection=Fashion" className="chip">Fashion</Link>
         <Link href="/images?collection=Commercial" className="chip">Commercial</Link>
         <Link href="/images?collection=Sports" className="chip">Sports</Link>
@@ -567,7 +567,7 @@ export function VideosPage() {
 }
 
 export function ShortsPage() {
-  return <ShortsFeed scope="ALL" title="Highlights videos" />;
+  return <ShortsFeed scope="ALL" title="Event Highlight" />;
 }
 
 export function SearchPage() {
@@ -619,8 +619,8 @@ export function SearchPage() {
           <option value="ALL">All types</option>
           <option value="VIDEO">Videos</option>
           <option value="DOCUMENTARY">Documentary videos</option>
-          <option value="HIGHLIGHT">Highlights videos</option>
-          <option value="IMAGE">PictureMemories</option>
+          <option value="HIGHLIGHT">Event Highlight</option>
+          <option value="IMAGE">The Visual Experience</option>
         </select>
         <select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter by category">
           <option value="ALL">All categories</option>
@@ -1193,9 +1193,9 @@ export function WatchPage({ id }: { id: string }) {
     production.type === "DOCUMENTARY"
       ? { href: "/documentaries", label: "Documentary videos" }
       : production.type === "HIGHLIGHT"
-        ? { href: "/shorts", label: "Highlights videos" }
+        ? { href: "/shorts", label: "Event Highlight" }
         : production.type === "IMAGE"
-          ? { href: "/images", label: "PictureMemories" }
+          ? { href: "/images", label: "The Visual Experience" }
           : { href: "/videos", label: "Creative videos" };
   const description = production.description || "No description has been added.";
   const longDescription = description.length > 180;
@@ -1330,7 +1330,7 @@ export function WatchPage({ id }: { id: string }) {
             <h3>Explore</h3>
             <div className="watch-about-links">
               <Link href="/highlights">Highlights</Link>
-              <Link href="/images">PictureMemories</Link>
+              <Link href="/images">The Visual Experience</Link>
               <Link href="/portfolio">Portfolio</Link>
             </div>
           </div>
@@ -1537,7 +1537,7 @@ function ShortsFeed({ scope, title }: { scope: "ALL" | "HIGHLIGHT"; title: strin
 }
 
 export function HighlightsPage() {
-  return <ShortsFeed scope="HIGHLIGHT" title="Highlights videos" />;
+  return <ShortsFeed scope="HIGHLIGHT" title="Event Highlight" />;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1548,7 +1548,7 @@ const PHOTO_COLLECTIONS = ["Fashion", "Commercial", "Sports"] as const;
 
 const photoCollection = (item: Item) => {
   const value = (item as Item & { collection?: string | null }).collection;
-  // Older photographs without a collection belong to Fashion so the public
+  // Older images without a collection belong to Fashion so the public
   // gallery always has exactly three groups.
   return PHOTO_COLLECTIONS.includes(value as typeof PHOTO_COLLECTIONS[number]) ? String(value) : "Fashion";
 };
@@ -1643,7 +1643,7 @@ export function GalleryPage() {
         </div>
       </header>
 
-      <nav className="ig-tabs" aria-label="PictureMemories sections">
+      <nav className="ig-tabs" aria-label="The Visual Experience sections">
         <button type="button" className={cx(tab === "posts" && "active")} aria-selected={tab === "posts"} onClick={() => { setTab("posts"); setOpenIndex(null); }}>
           <Icon name="image" size={16} /> Posts
         </button>
@@ -1660,10 +1660,10 @@ export function GalleryPage() {
         ))}
       </div>
 
-      {feed.loading && all.length === 0 && <Loading label="Loading PictureMemories…" />}
+      {feed.loading && all.length === 0 && <Loading label="Loading The Visual Experience…" />}
       {feed.error && <ErrorState message={feed.error} retry={feed.load} />}
       {!feed.loading && !feed.error && items.length === 0 && (
-        <EmptyState title={tab === "tagged" ? "No tagged posts yet." : "No PictureMemories published yet."} />
+        <EmptyState title={tab === "tagged" ? "No tagged posts yet." : "No Visual Experience posts published yet."} />
       )}
       {!feed.error && items.length > 0 && renderGrid(items)}
 

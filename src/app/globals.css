@@ -599,6 +599,7 @@ button-row.center { justify-content: center; }
 .portfolio-brand .brand-text small {
   font-family: var(--pf-heading-font);
 }
+.portfolio .eyebrow { color: var(--heading); }
 .portfolio .btn,
 .portfolio-topbar .btn,
 .portfolio-button-preview .btn,
@@ -1067,7 +1068,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 3px; }
 .shorts-shelf .card-body { padding-top: 9px; gap: 8px; }
 .shorts-shelf .owner-avatar { width: 26px; height: 26px; font-size: 0.68rem; }
 
-/* Photography collections */
+/* The Visual Experience collections */
 .photo-group { margin: 26px 0; }
 .photo-group .section-head {
   display: flex;
@@ -2677,7 +2678,7 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
   inset: auto 0 0 0;
   padding: 26px 10px 9px;
   background: linear-gradient(0deg, rgba(0, 0, 0, 0.88), transparent);
-  color: #fff;
+  color: var(--text);
   font-size: 0.74rem;
   line-height: 1.35;
   text-align: left;
@@ -2713,7 +2714,7 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
 .portfolio-nav a:hover,
 .portfolio-nav a:focus-visible { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .portfolio-nav a[aria-current="page"] {
-  color: var(--accent-text, #041014);
+  color: var(--text);
   background: var(--accent);
   border-color: var(--accent);
 }
@@ -3676,7 +3677,7 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
 .player:fullscreen { border-radius: 0; border: 0; }
 .player:fullscreen video { height: 100%; }
 
-/* Instagram-style profile gallery */
+/* Profile gallery */
 .gallery-page { max-width: 1180px; margin-inline: auto; }
 .ig-profile {
   display: flex;
@@ -3815,7 +3816,7 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
 }
 @media (min-width: 1200px) { .ig-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
-/* Instagram post viewer */
+/* Post viewer */
 .modal.bare { position: relative; width: min(1180px, 100%); height: min(92vh, 920px); max-height: min(92vh, 920px); background: #000; }
 .modal.bare .modal-body { flex: 1; padding: 0; display: flex; min-height: 0; overflow: hidden; }
 .modal-float-close {

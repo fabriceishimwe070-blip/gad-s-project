@@ -1,6 +1,6 @@
 # Project Progress — Animated Portfolio and Long-Form Video Platform
 
-Last updated: 2026-12-15
+Last updated: 2026-12-16
 
 ## Stack
 - Next.js (App Router, TypeScript), React client components
@@ -13,7 +13,7 @@ Last updated: 2026-12-15
 - `/` renders the full portfolio; `/portfolio` remains as the hub URL.
 - The landing route uses a dedicated full-width shell (`.portfolio-landing`, `.portfolio-topbar`, `.portfolio-main`) with **no application sidebar**.
 - Top bar: brand, theme toggle, and role-aware actions — `Sign in` for visitors; `Home`, `Library`, `Studio`, `Portfolio Editor`, `Settings`, `Sign out` for the owner.
-- Published sections on the public site: hero, skills, education, experience, achievements, certificates, projects, photography gallery, services, about, contact.
+- Published sections on the public site: hero, skills, education, experience, achievements, certificates, projects, The Visual Experience gallery, services, about, contact.
 - Owner identity `Shingiro Gad` is reflected in the hero, site setting, and owner user record.
 - Contact email `fabriceishimwe070@gmail.com` is published in both `content` and `draftContent` (the public site reads `draftContent` first).
 - Footer credit `Made by Programmer Ishimwe Fabrice` preserved.
@@ -44,15 +44,15 @@ Last updated: 2026-12-15
   - slow/normal/fast speed;
   - up/down/left/right direction;
   - scroll or page-load trigger;
-  - separate photograph and video reveal toggles;
-  - per-section checkboxes (hero, skills, education, experience, achievements, certificates, projects, photography, services, about, contact). No section selected means all sections animate.
+  - separate The Visual Experience image and video reveal toggles;
+  - per-section checkboxes (hero, skills, education, experience, achievements, certificates, projects, The Visual Experience, services, about, contact). No section selected means all sections animate.
   - a **Preview animations** action that applies the draft immediately and opens `/portfolio`.
 - Button and animation choices are normalized in `src/lib/db.ts`, persisted through `PUT /api/theme`, and applied to both `/` and `/portfolio/<slug>` via CSS variables in `src/components/Shell.tsx`.
 - Reveals run once via `IntersectionObserver` (or a short stagger for page-load trigger) and then remove their marker so existing hover behaviour is unchanged.
 - `prefers-reduced-motion: reduce` is respected: reveals and image/video animations are disabled for visitors who request reduced motion.
 - Current saved style: deep teal buttons (`#0F766E`), white text, mint border/glow (`#5EEAD4`), 18px radius, solid style, slide reveal at normal speed, upward direction, on-scroll trigger, all sections plus images and videos animated.
 
-### Portfolio fonts, contact buttons and video labels
+### Portfolio fonts, contact buttons and media labels
 - Settings → **Site & portfolio** now includes a **Portfolio fonts** panel with a Google-Docs-style picker (52 prepared fonts) for:
   - button text;
   - portfolio headings;
@@ -60,8 +60,17 @@ Last updated: 2026-12-15
 - The picker accepts any typed Google Fonts family as well; only selected web fonts are loaded, and system fonts use local fallbacks.
 - Font choices are normalized in `src/lib/db.ts`, saved with the existing theme row, and applied through `--pf-button-font`, `--pf-heading-font` and `--pf-body-font` to `/`, `/portfolio` and `/portfolio/<slug>`.
 - Current saved fonts: buttons `Playfair Display`, headings `Montserrat`, content `Lato`.
-- Contact methods (email/phone/social links) and the contact form submit button now use the same styled `.btn` appearance as the email button.
-- Public video labels were renamed: `Long videos` → `Creative videos`, `Shorts` → `Highlights videos`, `Documentaries` → `Documentary videos`, and `Images` → `PictureMemories`. Routes and media types remain unchanged for compatibility.
+- Contact methods (email, phone number, WhatsApp, website) and the contact form submit button use the same styled `.btn` appearance as the email button.
+- Facebook and Instagram are no longer rendered in the portfolio hero or contact section; existing stored values are left untouched.
+- The owner can enter phone numbers and a WhatsApp number/link in the hero and contact editors. No values were invented; saved data is still empty until the owner fills those fields.
+- Public labels are now `Creative videos`, `Event Highlight`, `Documentary videos` and `The Visual Experience`. Routes and media types remain unchanged for compatibility.
+- `Professional portfolio · <year>` was removed from the public hero and fallback hero; no dated portfolio eyebrow is rendered.
+
+### Owner-controlled text colours
+- Settings → Appearance now includes **Text colour** and **Secondary text colour**.
+- `textColor` overrides `--text`, `--heading`, `--link` and portfolio headings/eyebrows; `mutedTextColor` overrides `--muted` for secondary copy such as intros, captions and metadata.
+- The note “Text colours apply across the site, including the whole portfolio” appears under the colour fields.
+- Colour values are normalized in `src/lib/db.ts`, persisted with the existing theme row, and applied by `applyThemeVars()` in `src/components/Shell.tsx`; no schema changes were needed.
 
 ### Playback resilience
 - Autoplaying feed previews now use an `IntersectionObserver`, limit concurrent streams to three, prioritise visible videos with `preload="auto"`, pause off-screen videos, and retry briefly after buffering interruptions.
@@ -73,6 +82,14 @@ Last updated: 2026-12-15
 - All visible `GAD'S PORTFOLIO` / `Gad's Portfolio` text, page metadata, marketing copy, owner-facing labels, code comments and package/docs identifiers now use `GadMediaHouse`.
 - Both application shells render a single `GadMediaHouse` wordmark; the `Made by Programmer Ishimwe Fabrice` credit is unchanged.
 - The saved site setting name and the seeded introduction production title/slug were updated with non-destructive Prisma updates; no schema changes or migrations were made.
+
+### Latest naming and portfolio contact refresh
+- Photos/images naming now uses `The Visual Experience` across public chips, search/home filters, gallery tabs, empty/loading states, API section labels, sidebar/nav, studio previews, portfolio section editor options, type badges, metadata and code comments.
+- Highlight/short naming now uses `Event Highlight` in the same places (display label only; `/shorts` and the `HIGHLIGHT` media type are unchanged).
+- Earlier in-progress `PictureMemories` wording was fully replaced; no source references remain.
+- Portfolio hero and contact editors show **Phone number** and **WhatsApp (number or link)** fields instead of Instagram/Facebook; public rendering uses `tel:` and `wa.me` links.
+- A non-destructive Prisma label-sync script was run against portfolio sections; it reported no label changes were needed in saved section JSON.
+- No schema changes, migrations, DB resets or feature removals were made in this pass.
 
 ### Verification performed
 - `npx tsc --noEmit` passes.
@@ -89,9 +106,13 @@ Last updated: 2026-12-15
   - Settings → Site & portfolio: chose Playfair Display/Montserrat/Lato, saved, reloaded, and confirmed all three values through `GET /api/theme`; 52 font choices were available.
   - Fresh public tab: computed body/heading/button fonts matched the saved choices, and only the selected Google Fonts were requested.
   - `/portfolio/contact`: the email contact method and `Send message` button used the same teal background, white text, mint border and 18px radius as the hero button.
-  - `/home`, `/videos`, `/shorts` and `/documentaries`: sidebar/chips/page headings showed `Creative videos`, `Highlights videos` and `Documentary videos`; no console errors.
+  - `/home`, `/videos`, `/shorts` and `/documentaries`: sidebar/chips/page headings showed `Creative videos`, `Event Highlight` and `Documentary videos`; no console errors.
   - Autoplay smoke check: the home feed had four preview videos, at most three playing at once, with `preload="auto"` on visible items; off-screen items were paused.
   - No browser console errors on the tested portfolio and video tabs.
+  - Latest naming pass: `/`, `/images`, `/shorts`, `/portfolio/contact` and `/settings` showed the new `The Visual Experience` / `Event Highlight` labels; no `PictureMemories`, `Highlights videos`, dated portfolio eyebrow, Facebook or Instagram text appeared.
+  - `/studio/portfolio` showed the `The Visual Experience gallery` section option plus `Phone number` and `WhatsApp (number or link)` editor fields.
+  - Settings → Appearance showed both **Text colour** and **Secondary text colour**, with the whole-portfolio note and preview chips using the new labels.
+  - `npx tsc --noEmit` and `npm run build` both pass after the final edits; the dev server was restarted after the production build.
 - No destructive DB commands; no schema migrations in this pass.
 
 ## Remaining / not yet implemented

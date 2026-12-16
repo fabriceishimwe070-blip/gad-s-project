@@ -13,18 +13,18 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.startsWith("http")
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "GadMediaHouse — Stories, documentary videos, photography and sound",
+    default: "GadMediaHouse — Stories, documentary videos, The Visual Experience and sound",
     template: "%s · GadMediaHouse",
   },
   description:
-    "GadMediaHouse is the creative media and professional portfolio platform of Ishimwe Fabrice: creative videos, documentary videos, highlights videos, photography and a professional portfolio.",
+    "GadMediaHouse is the creative media and professional portfolio platform of Ishimwe Fabrice: creative videos, documentary videos, Event Highlight, The Visual Experience and a professional portfolio.",
   applicationName: "GadMediaHouse",
   authors: [{ name: "Ishimwe Fabrice" }],
   creator: "Ishimwe Fabrice",
-  keywords: ["GadMediaHouse", "Ishimwe Fabrice", "creative videos", "documentary videos", "highlights videos", "photography", "portfolio", "filmmaking"],
+  keywords: ["GadMediaHouse", "Ishimwe Fabrice", "creative videos", "documentary videos", "Event Highlight", "The Visual Experience", "photography", "portfolio", "filmmaking"],
   openGraph: {
     title: "GadMediaHouse",
-    description: "Creative videos, documentary videos, highlights videos, photography and a professional portfolio.",
+    description: "Creative videos, documentary videos, Event Highlight, The Visual Experience and a professional portfolio.",
     type: "website",
     siteName: "GadMediaHouse",
   },

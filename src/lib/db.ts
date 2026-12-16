@@ -39,6 +39,7 @@ export type ThemeConfig = {
   heading: string;
   link: string;
   textColor: string;
+  mutedTextColor: string;
   scrollbarColor: string;
   accent: string;
   buttonBg: string;
@@ -89,6 +90,7 @@ export const DEFAULT_THEME: ThemeConfig = {
   heading: "#ffffff",
   link: "#f4f4f5",
   textColor: "",
+  mutedTextColor: "",
   scrollbarColor: "",
   accent: "#22d3ee",
   buttonBg: "#111111",
@@ -174,6 +176,7 @@ export function normalizeTheme(input: unknown): ThemeConfig {
     heading: color(raw.heading, d.heading),
     link: color(raw.link, d.link),
     textColor: optionalColor(raw.textColor, d.textColor),
+    mutedTextColor: optionalColor(raw.mutedTextColor, d.mutedTextColor),
     scrollbarColor: optionalColor(raw.scrollbarColor, d.scrollbarColor),
     accent: color(raw.accent, d.accent),
     buttonBg: color(raw.buttonBg, d.buttonBg),

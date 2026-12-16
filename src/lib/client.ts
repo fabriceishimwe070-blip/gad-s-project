@@ -105,6 +105,7 @@ export type ThemeConfig = {
   heading: string;
   link: string;
   textColor: string;
+  mutedTextColor: string;
   scrollbarColor: string;
   accent: string;
   buttonBg: string;
@@ -382,7 +383,7 @@ export function cx(...values: Array<string | false | null | undefined>): string 
 }
 
 export function typeLabel(type: MediaType): string {
-  return ({ VIDEO: "Video", HIGHLIGHT: "Highlight", DOCUMENTARY: "Documentary", AUDIO: "Audio", IMAGE: "Photograph" } as const)[type];
+  return ({ VIDEO: "Video", HIGHLIGHT: "Event Highlight", DOCUMENTARY: "Documentary", AUDIO: "Audio", IMAGE: "The Visual Experience" } as const)[type];
 }
 
 export function watchUrl(item: { id: string }): string {

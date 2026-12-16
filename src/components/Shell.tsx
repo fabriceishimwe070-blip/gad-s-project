@@ -35,6 +35,7 @@ export const FALLBACK_THEME: ThemeConfig = {
   heading: "#FFFFFF",
   link: "#D7DEE6",
   textColor: "",
+  mutedTextColor: "",
   scrollbarColor: "",
   accent: "#1FDCC4",
   buttonBg: "#151922",
@@ -214,6 +215,7 @@ function applyThemeVars(theme: ThemeConfig, preference: ColorMode = "auto") {
   // The owner can override text and scrollbar colours; the rest of the palette
   // still follows the selected light or dark reference.
   const textColor = theme.textColor || active.text;
+  const mutedColor = theme.mutedTextColor || active.muted;
   const headingColor = theme.textColor || active.heading;
   const linkColor = theme.textColor || active.link;
   const scrollbarColor = theme.scrollbarColor || active.accent;
@@ -224,7 +226,7 @@ function applyThemeVars(theme: ThemeConfig, preference: ColorMode = "auto") {
     "--input-bg": active.inputBg,
     "--border": active.border,
     "--text": textColor,
-    "--muted": active.muted,
+    "--muted": mutedColor,
     "--heading": headingColor,
     "--link": linkColor,
     "--scrollbar": scrollbarColor,
@@ -239,6 +241,8 @@ function applyThemeVars(theme: ThemeConfig, preference: ColorMode = "auto") {
     "--font-body": active.fontBody,
     // Portfolio-only controls: the owner's saved values are not overridden by
     // the light/dark reference palettes.
+    "--pf-muted": mutedColor,
+    "--pf-link": linkColor,
     "--pf-button-bg": theme.buttonBg,
     "--pf-button-text": theme.buttonText,
     "--pf-button-border": theme.portfolioButtonBorder || theme.accent,
@@ -597,9 +601,9 @@ export function Icon({ name, size = 20, className }: { name: keyof typeof ICONS 
 const NAV = [
   { href: "/", label: "Portfolio", icon: "portfolio" },
   { href: "/home", label: "Productions", icon: "home" },
-  { href: "/shorts", label: "Highlights videos", icon: "highlights" },
+  { href: "/shorts", label: "Event Highlight", icon: "highlights" },
   { href: "/videos", label: "Creative videos", icon: "video" },
-  { href: "/images", label: "PictureMemories", icon: "image" },
+  { href: "/images", label: "The Visual Experience", icon: "image" },
   { href: "/documentaries", label: "Documentary videos", icon: "documentary" },
   { href: "/library", label: "Library", icon: "library" },
 ];

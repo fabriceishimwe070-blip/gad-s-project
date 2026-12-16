@@ -1754,7 +1754,7 @@ const PORTFOLIO_ANIM_SECTIONS = [
   ["achievements", "Achievements"],
   ["certificates", "Certificates"],
   ["projects", "Projects"],
-  ["gallery", "Photography"],
+  ["gallery", "The Visual Experience"],
   ["services", "Services"],
   ["about", "About"],
   ["contact", "Contact"],
@@ -1954,9 +1954,11 @@ function SettingsInner() {
             <div className="panel-head"><h2>Colours</h2></div>
             <div className="color-grid">
               <ColorField label="Text colour" value={draft.textColor || "#ffffff"} onChange={(value) => update({ textColor: value })} />
+              <ColorField label="Secondary text colour" value={draft.mutedTextColor || "#a1a1aa"} onChange={(value) => update({ mutedTextColor: value })} />
               <ColorField label="Scroll bar colour" value={draft.scrollbarColor || "#1FDCC4"} onChange={(value) => update({ scrollbarColor: value })} />
               <ColorField label="Mouse trail colour" value={draft.trailColor} onChange={(value) => update({ trailColor: value })} />
             </div>
+            <p className="muted small">Text colours apply across the site, including the whole portfolio.</p>
           </section>
 
           <section className="panel preview-panel">
@@ -1968,7 +1970,7 @@ function SettingsInner() {
                 <button type="button" className="btn btn-neon">Primary action</button>
                 <button type="button" className="btn">Secondary</button>
               </div>
-              <div className="preview-chips"><span>Documentary videos</span><span>Photography</span><span>Highlights videos</span></div>
+              <div className="preview-chips"><span>Documentary videos</span><span>The Visual Experience</span><span>Event Highlight</span></div>
             </div>
           </section>
         </div>
@@ -2205,7 +2207,7 @@ function SettingsInner() {
             />
             <div className="portfolio-font-preview">
               <h3>Shingiro Gad — filmmaker</h3>
-              <p>Stories, documentary videos and photography with light, motion and feeling.</p>
+              <p>Stories, documentary videos and The Visual Experience with light, motion and feeling.</p>
               <button type="button" className="btn btn-neon">Get in touch</button>
             </div>
           </section>
@@ -2285,7 +2287,7 @@ function SettingsInner() {
               </label>
             </div>
             <Toggle
-              label="Animate photographs"
+              label="Animate The Visual Experience photos"
               checked={draft.portfolioAnimImages}
               onChange={(checked) => update({ portfolioAnimImages: checked })}
               hint="Adds a soft reveal to gallery and project images."

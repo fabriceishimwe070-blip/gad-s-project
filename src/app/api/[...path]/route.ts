@@ -302,8 +302,8 @@ async function homeData(user: SessionUser | null) {
   add("latest", "Latest Productions", "The most recent work published on GadMediaHouse.", latest, 12);
   add("trending", "Trending Now", "The most viewed published productions.", trending, 10);
   add("documentaries", "Documentary videos", "Short and long-form documentary work.", documentaries, 8);
-  add("highlights", "Highlights videos", "Short vertical moments.", highlights, 8);
-  add("photography", "Photography", "Selected photographic work.", photography, 8);
+  add("highlights", "Event Highlight", "Short vertical moments.", highlights, 8);
+  add("photography", "The Visual Experience", "Selected work from The Visual Experience.", photography, 8);
   add("audio", "Audio", "Music and sound productions.", audio, 8);
 
   return json({

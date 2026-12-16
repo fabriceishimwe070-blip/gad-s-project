@@ -54,6 +54,7 @@ function socialUrl(value: string, base: string): string {
   if (!value) return "";
   const trimmed = value.trim();
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (base.includes("wa.me")) return `${base}${trimmed.replace(/[^\d]/g, "")}`;
   return `${base}${trimmed.replace(/^@/, "")}`;
 }
 function paragraphs(value: unknown): string[] {
@@ -528,7 +529,6 @@ export function PortfolioPage() {
       ) : (
         <section className="portfolio-hero">
           <div className="portfolio-hero-copy" {...motionFor(theme, "hero")}>
-            <span className="eyebrow">Professional portfolio</span>
             <h1>Shingiro Gad</h1>
             <p className="hero-title">Filmmaker · Photographer · Creative Technologist</p>
             {owner && <Link href="/studio/portfolio" className="btn btn-neon">Build the hero section</Link>}
@@ -677,13 +677,12 @@ function PortfolioHero({
   const title = text(content.title, "Filmmaker · Photographer · Creative Technologist");
   const intro = text(content.intro);
   const email = text(content.email);
-  const instagram = text(content.instagram);
-  const facebook = text(content.facebook);
+  const phone = text(content.phone);
+  const whatsapp = text(content.whatsapp);
   const website = text(content.website);
   return (
     <section className="portfolio-hero" id="hero" style={content.background ? { backgroundImage: `linear-gradient(90deg, rgba(0,0,0,.92), rgba(0,0,0,.55)), url(${content.background})` } : undefined}>
       <div className="portfolio-hero-copy" {...motion}>
-        <span className="eyebrow">Professional portfolio · {new Date().getFullYear()}</span>
         <h1>{name}</h1>
         <p className="hero-title">{title}</p>
         {intro && <p className="portfolio-intro">{intro}</p>}
@@ -697,8 +696,8 @@ function PortfolioHero({
           {owner && <Link href="/studio/portfolio" className="btn"><Icon name="edit" size={16} /> Edit hero</Link>}
         </div>
         <div className="portfolio-socials">
-          {instagram && <a href={socialUrl(instagram, "https://instagram.com/")} target="_blank" rel="noreferrer">Instagram</a>}
-          {facebook && <a href={socialUrl(facebook, "https://facebook.com/")} target="_blank" rel="noreferrer">Facebook</a>}
+          {phone && <a href={`tel:${phone}`}>Phone: {phone}</a>}
+          {whatsapp && <a href={socialUrl(whatsapp, "https://wa.me/")} target="_blank" rel="noreferrer">WhatsApp</a>}
           {website && <a href={socialUrl(website, "https://")} target="_blank" rel="noreferrer">Website</a>}
         </div>
       </div>
@@ -1071,8 +1070,7 @@ function ContactSection({ content }: { content: Content }) {
         <div className="contact-methods">
           {text(content.email) && <a href={`mailto:${text(content.email)}`} className="btn"><Icon name="user" size={16} /> {text(content.email)}</a>}
           {text(content.phone) && <a href={`tel:${text(content.phone)}`} className="btn"><Icon name="audio" size={16} /> {text(content.phone)}</a>}
-          {text(content.instagram) && <a href={socialUrl(text(content.instagram), "https://instagram.com/")} target="_blank" rel="noreferrer" className="btn"><Icon name="star" size={16} /> Instagram</a>}
-          {text(content.facebook) && <a href={socialUrl(text(content.facebook), "https://facebook.com/")} target="_blank" rel="noreferrer" className="btn"><Icon name="star" size={16} /> Facebook</a>}
+          {text(content.whatsapp) && <a href={socialUrl(text(content.whatsapp), "https://wa.me/")} target="_blank" rel="noreferrer" className="btn"><Icon name="comment" size={16} /> WhatsApp</a>}
           {text(content.website) && <a href={socialUrl(text(content.website), "https://")} target="_blank" rel="noreferrer" className="btn"><Icon name="portfolio" size={16} /> Website</a>}
         </div>
       </div>
@@ -1107,7 +1105,7 @@ const KINDS = [
   ["achievements", "Achievements"],
   ["certificates", "Certificates"],
   ["projects", "Projects & productions"],
-  ["gallery", "Photography gallery"],
+  ["gallery", "The Visual Experience gallery"],
   ["services", "Services"],
   ["audio", "Audio showcase"],
   ["contact", "Contact"],
@@ -1116,7 +1114,7 @@ const KINDS = [
 
 function defaultContent(kind: string): Content {
   switch (kind) {
-    case "hero": return { name: "Shingiro Gad", title: "Filmmaker · Photographer · Creative Technologist", intro: "", photo: "", background: "", photoShape: "circle", photoZoom: 1, photoX: 50, photoY: 50, email: "", instagram: "", facebook: "", website: "" };
+    case "hero": return { name: "Shingiro Gad", title: "Filmmaker · Photographer · Creative Technologist", intro: "", photo: "", background: "", photoShape: "circle", photoZoom: 1, photoX: 50, photoY: 50, email: "", phone: "", whatsapp: "", website: "" };
     case "about": return { heading: "About Me", paragraphs: [], image: "", imageShape: "rounded" };
     case "skills": return { heading: "Skills & Expertise", groups: [{ name: "Technical skills", items: [{ name: "", description: "", level: 80 }] }] };
     case "education": return { heading: "Education", entries: [{ organization: "", qualification: "", start: "", end: "", description: "" }] };
@@ -1124,10 +1122,10 @@ function defaultContent(kind: string): Content {
     case "achievements": return { heading: "Achievements & Awards", entries: [{ title: "", description: "", date: "", image: "" }] };
     case "certificates": return { heading: "Certificates", entries: [{ title: "", organization: "", date: "", description: "", image: "", document: "" }] };
     case "projects": return { heading: "Projects & Productions", productionIds: [] };
-    case "gallery": return { heading: "Photography", images: [] };
+    case "gallery": return { heading: "The Visual Experience", images: [] };
     case "services": return { heading: "Services", items: [{ name: "", description: "" }] };
     case "audio": return { heading: "Audio Showcase", productionIds: [] };
-    case "contact": return { heading: "Contact", email: "", phone: "", instagram: "", facebook: "", website: "", showForm: true };
+    case "contact": return { heading: "Contact", email: "", phone: "", whatsapp: "", website: "", location: "", showForm: true };
     default: return { heading: "New section", paragraphs: [] };
   }
 }
@@ -1468,9 +1466,9 @@ function SectionEditor({
         <Field label="Short introduction" textarea rows={4} value={content.intro || ""} onChange={(value) => set({ intro: value })} />
         <div className="form-grid two">
           <Field label="Email" value={content.email || ""} onChange={(value) => set({ email: value })} />
+          <Field label="Phone number" value={content.phone || ""} onChange={(value) => set({ phone: value })} />
+          <Field label="WhatsApp (number or link)" value={content.whatsapp || ""} onChange={(value) => set({ whatsapp: value })} />
           <Field label="Website" value={content.website || ""} onChange={(value) => set({ website: value })} />
-          <Field label="Instagram" value={content.instagram || ""} onChange={(value) => set({ instagram: value })} />
-          <Field label="Facebook" value={content.facebook || ""} onChange={(value) => set({ facebook: value })} />
         </div>
         <div className="image-editor">
           <Photo src={content.photo} shape={content.photoShape || "circle"} zoom={numberValue(content.photoZoom, 1)} x={numberValue(content.photoX, 50)} y={numberValue(content.photoY, 50)} />
@@ -1672,10 +1670,10 @@ function SectionEditor({
         <Field label="Heading" value={content.heading || ""} onChange={(value) => set({ heading: value })} />
         <div className="form-grid two">
           <Field label="Email" value={content.email || ""} onChange={(value) => set({ email: value })} />
-          <Field label="Phone" value={content.phone || ""} onChange={(value) => set({ phone: value })} />
-          <Field label="Instagram" value={content.instagram || ""} onChange={(value) => set({ instagram: value })} />
-          <Field label="Facebook" value={content.facebook || ""} onChange={(value) => set({ facebook: value })} />
+          <Field label="Phone number" value={content.phone || ""} onChange={(value) => set({ phone: value })} />
+          <Field label="WhatsApp (number or link)" value={content.whatsapp || ""} onChange={(value) => set({ whatsapp: value })} />
           <Field label="Website" value={content.website || ""} onChange={(value) => set({ website: value })} />
+          <Field label="Location" value={content.location || ""} onChange={(value) => set({ location: value })} />
         </div>
         <label className="toggle-row"><input type="checkbox" checked={content.showForm !== false} onChange={(event) => set({ showForm: event.target.checked })} /><span>Show the contact form</span></label>
       </>
