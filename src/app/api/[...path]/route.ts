@@ -800,7 +800,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     const message = str(body.body, 4000);
     if (!name || !isValidEmail(email) || message.length < 5) fail("Enter your name, a valid email and a message.");
     await prisma.contactMessage.create({ data: { name, email, body: message } });
-    await notifyOwner("CONTACT", "New contact message", `${name} (${email}) sent a message.`, "/admin");
+    const preview = message.replace(/\s+/g, " ").trim().slice(0, 160);
+    await notifyOwner("CONTACT", "New contact message", `${name} (${email}): ${preview}`, "/studio/messages").catch(() => undefined);
     return json({ ok: true });
   }
 

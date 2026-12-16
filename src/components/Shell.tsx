@@ -317,6 +317,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // New contact messages and other owner events are created on the server while
+  // the dashboard may already be open. Poll the lightweight notifications
+  // endpoint so the badge updates without waiting for a full reload.
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const data = await api<{ items: NotificationItem[]; unread: number }>("/api/notifications");
+      setNotifications(data.items || []);
+      setUnread(data.unread || 0);
+    } catch {
+      // Keep the last known notifications; the next poll will try again.
+    }
+  }, []);
+
+  const ownerId = user?.role === "OWNER" ? user.id : null;
+
+  useEffect(() => {
+    if (!ready || !ownerId) return;
+    void refreshNotifications();
+    const timer = window.setInterval(() => void refreshNotifications(), 15_000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void refreshNotifications();
+    };
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [ready, ownerId, refreshNotifications]);
+
   useEffect(() => {
     try {
       const stored = window.localStorage.getItem(COLOR_MODE_KEY);
@@ -580,6 +611,9 @@ const ICONS: Record<string, React.ReactNode> = {
   logout: <><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" /></>,
   music: <><path d="M9 18V6l10-2v12" /><circle cx="6" cy="18" r="3" /><circle cx="16" cy="16" r="3" /></>,
   star: <><path d="M12 3l2.9 5.9 6.1.9-4.5 4.3 1.1 6.1L12 17.8 6.4 20.2l1.1-6.1L3 9.8l6.1-.9z" /></>,
+  mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></>,
+  phone: <><path d="M21 16.9v2.8a2 2 0 01-2.2 2 19.7 19.7 0 01-8.6-3.1 19.4 19.4 0 01-6-6A19.7 19.7 0 011.3 4.2 2 2 0 013.3 2h2.8a2 2 0 012 1.7c.1 1 .3 1.9.6 2.8a2 2 0 01-.4 2.1L7.2 9.7a16 16 0 007.1 7.1l1.1-1.1a2 2 0 012.1-.4c.9.3 1.8.5 2.8.6a2 2 0 012 2z" /></>,
+  instagram: <><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.4" cy="6.6" r="1.1" fill="currentColor" stroke="none" /></>,
   folder: <><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" /></>,
   live2: <><circle cx="12" cy="12" r="3" /></>,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" /></>,
@@ -620,6 +654,7 @@ const OWNER_NAV = [
   { href: "/studio/portfolio", label: "Portfolio Editor", icon: "portfolio" },
   { href: "/studio/requests", label: "Download Requests", icon: "download" },
   { href: "/studio/comments", label: "Comments", icon: "comment" },
+  { href: "/studio/messages", label: "Messages", icon: "comment" },
   { href: "/settings", label: "Settings", icon: "settings" },
   { href: "/admin", label: "Administration", icon: "admin" },
 ];

@@ -22,6 +22,7 @@ import {
   AuthPage,
   CommentsAdmin,
   ContentManager,
+  MessagesAdmin,
   RequestsPage,
   SettingsPage,
   StudioHome,
@@ -92,6 +93,8 @@ function RouteView() {
           return <RequestsPage />;
         case "comments":
           return <CommentsAdmin />;
+        case "messages":
+          return <MessagesAdmin />;
         case "live":
           return <NotFound />;
         case "portfolio":

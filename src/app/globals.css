@@ -2871,9 +2871,20 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
 
 .portfolio-contact { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 54px); align-items: start; }
 .portfolio-contact h3 { font-size: 1.4rem; }
-.contact-methods { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
-.contact-methods a.btn { justify-content: flex-start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; font-size: 0.82rem; }
-.contact-methods a.btn svg { flex: none; }
+.contact-methods { display: flex; flex-wrap: wrap; align-items: stretch; gap: 12px; margin-top: 16px; }
+.contact-methods a.btn {
+  justify-content: flex-start;
+  min-height: 46px;
+  max-width: 100%;
+  padding: 12px 17px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  text-decoration: none;
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+.contact-methods a.btn svg { flex: none; width: 16px; height: 16px; }
 .contact-methods a.btn:hover { color: var(--pf-button-text); }
 .contact-form { padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-bg); }
 .portfolio-signoff {

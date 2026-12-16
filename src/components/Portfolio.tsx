@@ -1068,10 +1068,10 @@ function ContactSection({ content }: { content: Content }) {
       <div>
         <h3>Let&apos;s create something worth keeping.</h3>
         <div className="contact-methods">
-          {text(content.email) && <a href={`mailto:${text(content.email)}`} className="btn"><Icon name="user" size={16} /> {text(content.email)}</a>}
-          {text(content.phone) && <a href={`tel:${text(content.phone)}`} className="btn"><Icon name="audio" size={16} /> {text(content.phone)}</a>}
+          {text(content.email) && <a href={`mailto:${text(content.email)}`} className="btn"><Icon name="mail" size={16} /> {text(content.email)}</a>}
+          {text(content.phone) && <a href={`tel:${text(content.phone)}`} className="btn"><Icon name="phone" size={16} /> {text(content.phone)}</a>}
           {text(content.whatsapp) && <a href={socialUrl(text(content.whatsapp), "https://wa.me/")} target="_blank" rel="noreferrer" className="btn"><Icon name="comment" size={16} /> WhatsApp</a>}
-          {text(content.website) && <a href={socialUrl(text(content.website), "https://")} target="_blank" rel="noreferrer" className="btn"><Icon name="portfolio" size={16} /> Website</a>}
+          {text(content.instagram) && <a href={socialUrl(text(content.instagram), "https://instagram.com/")} target="_blank" rel="noreferrer" className="btn"><Icon name="instagram" size={16} /> Instagram</a>}
         </div>
       </div>
       {showForm && (
@@ -1125,7 +1125,7 @@ function defaultContent(kind: string): Content {
     case "gallery": return { heading: "The Visual Experience", images: [] };
     case "services": return { heading: "Services", items: [{ name: "", description: "" }] };
     case "audio": return { heading: "Audio Showcase", productionIds: [] };
-    case "contact": return { heading: "Contact", email: "", phone: "", whatsapp: "", website: "", location: "", showForm: true };
+    case "contact": return { heading: "Contact", email: "", phone: "", whatsapp: "", instagram: "", location: "", showForm: true };
     default: return { heading: "New section", paragraphs: [] };
   }
 }
@@ -1672,7 +1672,7 @@ function SectionEditor({
           <Field label="Email" value={content.email || ""} onChange={(value) => set({ email: value })} />
           <Field label="Phone number" value={content.phone || ""} onChange={(value) => set({ phone: value })} />
           <Field label="WhatsApp (number or link)" value={content.whatsapp || ""} onChange={(value) => set({ whatsapp: value })} />
-          <Field label="Website" value={content.website || ""} onChange={(value) => set({ website: value })} />
+          <Field label="Instagram (username or link)" value={content.instagram || ""} onChange={(value) => set({ instagram: value })} />
           <Field label="Location" value={content.location || ""} onChange={(value) => set({ location: value })} />
         </div>
         <label className="toggle-row"><input type="checkbox" checked={content.showForm !== false} onChange={(event) => set({ showForm: event.target.checked })} /><span>Show the contact form</span></label>

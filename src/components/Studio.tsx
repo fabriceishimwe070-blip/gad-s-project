@@ -645,6 +645,11 @@ function StudioDashboard() {
               <div><strong>{fmtCount(data.commentCount)}</strong><span>Comments</span></div>
               <small>Moderate anytime</small>
             </Link>
+            <Link href="/studio/messages" className="stat-card">
+              <span className="stat-icon"><Icon name="comment" /></span>
+              <div><strong>{fmtCount(data.contactUnread)}</strong><span>New messages</span></div>
+              <small>Read the contact inbox</small>
+            </Link>
             <Link href="/admin" className="stat-card">
               <span className="stat-icon"><Icon name="star" /></span>
               <div><strong>{fmtCount(data.totals.views)}</strong><span>Total views</span></div>
@@ -1731,6 +1736,114 @@ function CommentsInner() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Contact message inbox                                                      */
+/* -------------------------------------------------------------------------- */
+
+type ContactInboxItem = {
+  id: string;
+  name: string;
+  email: string;
+  body: string;
+  read: boolean;
+  createdAt: string;
+};
+
+export function MessagesAdmin() {
+  return <OwnerGate><MessagesInner /></OwnerGate>;
+}
+
+function MessagesInner() {
+  const { toast } = useApp();
+  const [items, setItems] = useState<ContactInboxItem[]>([]);
+  const [filter, setFilter] = useState<"ALL" | "UNREAD" | "READ">("ALL");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError("");
+    try {
+      const data = await api<{ items: ContactInboxItem[] }>("/api/admin/contacts");
+      setItems(data.items || []);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load messages.");
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Keep the owner's inbox current while the tab stays open.
+  useEffect(() => {
+    const timer = window.setInterval(() => void load(true), 20_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const mark = async (item: ContactInboxItem, read: boolean) => {
+    try {
+      await api("/api/admin/contacts", { method: "PATCH", body: JSON.stringify({ id: item.id, read }) });
+      setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, read } : entry));
+      toast(read ? "Message marked as read." : "Message marked as unread.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not update the message.", "error");
+    }
+  };
+
+  const unread = items.filter((item) => !item.read).length;
+  const visible = items.filter((item) => filter === "ALL" || (filter === "UNREAD" ? !item.read : item.read));
+
+  return (
+    <div className="page studio-page">
+      <PageHead eyebrow="Community" title="Messages" subtitle="Messages sent from the public contact form. New arrivals appear in your notifications and here.">
+        <button type="button" className="btn" onClick={() => void load()}><Icon name="eye" size={16} /> Refresh</button>
+      </PageHead>
+
+      <div className="filter-row">
+        {(["ALL", "UNREAD", "READ"] as const).map((value) => (
+          <button key={value} type="button" className={cx("filter-chip", filter === value && "active")} onClick={() => setFilter(value)}>
+            {value === "ALL" ? "All" : value === "UNREAD" ? `Unread (${unread})` : "Read"}
+          </button>
+        ))}
+      </div>
+
+      {loading && <Loading label="Loading messages…" />}
+      {error && <ErrorState message={error} retry={() => void load()} />}
+
+      {!loading && !error && visible.length === 0 && (
+        <EmptyState title={unread === 0 ? "No messages yet" : "No messages in this view"} />
+      )}
+
+      {!loading && !error && visible.length > 0 && (
+        <div className="comment-admin-list">
+          {visible.map((item) => (
+            <article className={cx("comment-admin-card", !item.read && "hidden")} key={item.id}>
+              <div className="comment-admin-body">
+                <div className="comment-admin-head">
+                  <strong>{item.name}</strong>
+                  <a className="muted small" href={`mailto:${item.email}`}>{item.email}</a>
+                  <span className="muted small">{fmtDateTime(item.createdAt)}</span>
+                  <span className={cx("pill", item.read ? "ok" : "warn")}>{item.read ? "Read" : "New"}</span>
+                </div>
+                <p style={{ whiteSpace: "pre-wrap" }}>{item.body}</p>
+              </div>
+              <div className="comment-admin-actions">
+                <button type="button" className="btn small" onClick={() => void mark(item, !item.read)}>
+                  <Icon name={item.read ? "eye" : "check"} size={15} />
+                  {item.read ? "Mark unread" : "Mark read"}
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 /* Settings                                                                   */
 /* -------------------------------------------------------------------------- */
 
@@ -2139,7 +2252,7 @@ function SettingsInner() {
               <h2>Portfolio buttons</h2>
               <span className="pill ok">Live preview</span>
             </div>
-            <p className="muted small">These colours, corners and style apply to buttons on the public portfolio and its section pages.</p>
+            <p className="muted small">These colours, corners and style apply to public portfolio buttons, including the email, phone, WhatsApp and Instagram contact buttons.</p>
             <div className="color-grid">
               <ColorField label="Button background" value={draft.buttonBg} onChange={(value) => update({ buttonBg: value })} />
               <ColorField label="Button text" value={draft.buttonText} onChange={(value) => update({ buttonText: value })} />
