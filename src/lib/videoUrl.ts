@@ -121,8 +121,8 @@ export async function resolveVideoUrl(input: string): Promise<ResolvedVideo> {
     // If server gives us a clear content-type, enforce it.
     if (ct && !DIRECT_VIDEO_MIME.test(ct) && !ct.startsWith("application/octet-stream")) {
       // Some servers misreport; if URL has a video extension allow it, otherwise reject.
-      if (!looksLikeVideo) {
-        throw new Error("This URL does not appear to be a direct video file. Use a YouTube link or a direct .mp4/.webm URL.");
+      if (!looksLikeVideo && !/^(application\/octet-stream|video\/)/.test(ct)) {
+        throw new Error("This URL does not appear to provide playable media.");
       }
     }
     // Redirects to private hosts are risky; we disallow redirects for safety.
@@ -133,26 +133,21 @@ export async function resolveVideoUrl(input: string): Promise<ResolvedVideo> {
         await assertSafeRemoteUrl(new URL(loc, safe).toString());
         // Allow single redirect only by returning the target as the media URL.
         const target = new URL(loc, safe).toString();
-        if (!DIRECT_VIDEO_EXT.test(new URL(target).pathname) && !looksLikeVideo) {
-          throw new Error("This URL redirects to a non-video location. Use a direct video URL.");
-        }
         return { kind: "direct", mediaUrl: target, sourceUrl: raw, mimeHint };
       }
     }
     if (res.status >= 400 && res.status !== 405) {
       // 405 Method Not Allowed - some hosts block HEAD; allow if extension looks like video.
-      if (!looksLikeVideo) throw new Error("Could not access this video URL (server returned an error).");
+      if (!looksLikeVideo && res.status === 404) throw new Error("The video URL could not be found.");
     }
   } catch (e) {
     if (e instanceof Error && /not appear|not allowed|Could not access|redirects/i.test(e.message)) throw e;
     // Network/timeout: allow only when extension clearly indicates a direct video.
-    if (!looksLikeVideo) {
-      throw new Error("Could not verify this URL. Use a direct .mp4/.webm URL or a YouTube link.");
-    }
+    // The URL can be a signed or extensionless CDN link; keep it if it is public.
   }
 
-  if (!looksLikeVideo && !mimeHint?.startsWith("video/")) {
-    throw new Error("Unsupported video URL. Use a YouTube link or a direct .mp4/.webm video URL.");
+  if (mimeHint?.startsWith("text/html")) {
+    throw new Error("This URL is a webpage rather than a direct video.");
   }
 
   return { kind: "direct", mediaUrl: href, sourceUrl: raw, mimeHint };
@@ -164,7 +159,7 @@ export function isRecognizedVideoUrl(raw: string): boolean {
     const url = new URL(String(raw || "").trim());
     if (!["https:", "http:"].includes(url.protocol)) return false;
     if (pickYouTubeId(url)) return true;
-    return DIRECT_VIDEO_EXT.test(url.pathname + url.search);
+    return Boolean(url.hostname);
   } catch {
     return false;
   }

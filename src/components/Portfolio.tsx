@@ -400,7 +400,7 @@ function PortfolioSignoff() {
   return (
     <div className="portfolio-signoff">
       <span className="hero-letter small">G</span>
-      <p>GadMediaHouse</p>
+      <p>Gad Shingiro Portfolio</p>
       <small>Made by Programmer Ishimwe Fabrice</small>
     </div>
   );
@@ -672,17 +672,45 @@ function PortfolioHero({
   contactHref?: string;
   motion?: MotionProps;
 }) {
+  const { theme } = useApp();
   const content = contentOf(section);
   const name = text(content.name, "Shingiro Gad");
   const title = text(content.title, "Filmmaker · Photographer · Creative Technologist");
-  const intro = text(content.intro);
+  const intro = theme.homepageHeroText || text(content.intro);
   const email = text(content.email);
   const phone = text(content.phone);
   const whatsapp = text(content.whatsapp);
   const website = text(content.website);
+  const background = theme.homepageHeroBackground || text(content.background);
+  const heroBackgroundStyle = background
+    ? {
+        backgroundImage: `linear-gradient(90deg, rgba(0,0,0,${theme.homepageHeroBackgroundOpacity}), rgba(0,0,0,${Math.max(0.35, theme.homepageHeroBackgroundOpacity - 0.25)})), url(${background})`,
+        backgroundPosition: theme.homepageHeroImagePosition,
+        backgroundSize: theme.homepageHeroImageDisplay,
+        padding: theme.homepageSpacing,
+      } as React.CSSProperties
+    : ({ padding: theme.homepageSpacing } as React.CSSProperties);
+  const homepageLogoStyle = {
+    width: theme.homepageLogoWidth,
+    height: theme.homepageLogoHeight,
+    objectFit: "contain" as const,
+    opacity: theme.homepageLogoOpacity,
+  };
   return (
-    <section className="portfolio-hero" id="hero" style={content.background ? { backgroundImage: `linear-gradient(90deg, rgba(0,0,0,.92), rgba(0,0,0,.55)), url(${content.background})` } : undefined}>
-      <div className="portfolio-hero-copy" {...motion}>
+    <section className="portfolio-hero" id="hero" style={heroBackgroundStyle}>
+      {theme.homepageLogoMode === "behind" && theme.homepageLogo && (
+        <img
+          className="portfolio-homepage-logo behind"
+          src={theme.homepageLogo}
+          alt=""
+          aria-hidden="true"
+          style={{ ...homepageLogoStyle, left: `${theme.homepageLogoPositionX}%`, top: `${theme.homepageLogoPositionY}%` }}
+        />
+      )}
+      <div className="portfolio-hero-copy" style={{ textAlign: theme.homepageHeroTextAlign }} {...motion}>
+        {theme.homepageLogoMode === "front" && theme.homepageLogo && (
+          <img className={`portfolio-homepage-logo front ${theme.homepageLogoPosition}`} src={theme.homepageLogo} alt="Gad Shingiro Portfolio" style={homepageLogoStyle} />
+        )}
         <h1>{name}</h1>
         <p className="hero-title">{title}</p>
         {intro && <p className="portfolio-intro">{intro}</p>}
@@ -710,7 +738,7 @@ function PortfolioHero({
           y={numberValue(content.photoY, 50)}
           alt={name}
         />
-        <span className="photo-caption">Shingiro Gad · GadMediaHouse</span>
+        <span className="photo-caption">Gad Shingiro · Gad Shingiro Portfolio</span>
       </div>
     </section>
   );
@@ -933,7 +961,7 @@ function AudioSection({
             <span className="audio-cover">{track.thumbnailUrl ? <img src={track.thumbnailUrl} alt="" /> : <Icon name="music" size={18} />}</span>
             <div>
               <strong>{track.title}</strong>
-              <small>{track.artist || "GadMediaHouse"} · {fmtDuration(track.duration)}</small>
+              <small>{track.artist || "Gad Shingiro Portfolio"} · {fmtDuration(track.duration)}</small>
             </div>
             <button type="button" className="link-btn" onClick={() => music.openLibrary()}>Library</button>
           </div>
@@ -1473,8 +1501,14 @@ function SectionEditor({
         <div className="image-editor">
           <Photo src={content.photo} shape={content.photoShape || "circle"} zoom={numberValue(content.photoZoom, 1)} x={numberValue(content.photoX, 50)} y={numberValue(content.photoY, 50)} />
           <div className="image-editor-controls">
+            <Field
+              label="Profile image URL (preferred)"
+              value={content.photo || ""}
+              onChange={(value) => set({ photo: value.trim() })}
+              placeholder="https://example.com/profile-photo.jpg"
+            />
             <div className="button-row">
-              <FileButton label="Upload profile photograph" accept="image/*" kind="image" onUploaded={(url) => set({ photo: url })} />
+              <FileButton label="Or upload profile photograph" accept="image/*" kind="image" onUploaded={(url) => set({ photo: url })} />
               {content.photo && <button type="button" className="btn small danger" onClick={() => set({ photo: "" })}>Remove</button>}
             </div>
             <label className="field"><span>Shape / mask</span>
@@ -1487,8 +1521,14 @@ function SectionEditor({
             <label className="range-field"><span>Vertical position {numberValue(content.photoY, 50)}%</span><input type="range" min={0} max={100} value={numberValue(content.photoY, 50)} onChange={(event) => set({ photoY: Number(event.target.value) })} /></label>
           </div>
         </div>
+        <Field
+          label="Hero background image URL (preferred)"
+          value={content.background || ""}
+          onChange={(value) => set({ background: value.trim() })}
+          placeholder="https://example.com/hero-background.jpg"
+        />
         <div className="button-row">
-          <FileButton label="Upload background photograph" accept="image/*" kind="image" onUploaded={(url) => set({ background: url })} />
+          <FileButton label="Or upload background photograph" accept="image/*" kind="image" onUploaded={(url) => set({ background: url })} />
           {content.background && <button type="button" className="btn small danger" onClick={() => set({ background: "" })}>Remove background</button>}
         </div>
       </>
@@ -1506,8 +1546,14 @@ function SectionEditor({
         <div className="image-editor">
           <Photo src={content.image} shape={content.imageShape || "rounded"} />
           <div className="image-editor-controls">
+            <Field
+              label="Photograph image URL (preferred)"
+              value={content.image || ""}
+              onChange={(value) => set({ image: value.trim() })}
+              placeholder="https://example.com/about-photo.jpg"
+            />
             <div className="button-row">
-              <FileButton label="Upload photograph" accept="image/*" kind="image" onUploaded={(url) => set({ image: url })} />
+              <FileButton label="Or upload photograph" accept="image/*" kind="image" onUploaded={(url) => set({ image: url })} />
               {content.image && <button type="button" className="btn small danger" onClick={() => set({ image: "" })}>Remove</button>}
             </div>
             <label className="field"><span>Shape / mask</span>
@@ -1591,6 +1637,20 @@ function SectionEditor({
               {entry.image && <button type="button" className="btn small danger" onClick={() => updateEntry(index, { image: "" })}>Remove image</button>}
               {kind === "certificates" && <FileButton label="Upload document (PDF)" accept="application/pdf,image/*" kind="document" onUploaded={(url) => updateEntry(index, { document: url })} />}
             </div>
+            <Field
+              label={`${kind === "achievements" ? "Achievement" : "Certificate"} image URL`}
+              value={entry.image || ""}
+              onChange={(value) => updateEntry(index, { image: value.trim() })}
+              placeholder="https://example.com/award-or-certificate.jpg"
+            />
+            {kind === "certificates" && (
+              <Field
+                label="Certificate document URL"
+                value={entry.document || ""}
+                onChange={(value) => updateEntry(index, { document: value.trim() })}
+                placeholder="https://example.com/certificate.pdf"
+              />
+            )}
             {entry.image && <img className="editor-preview-image" src={entry.image} alt="" />}
           </RowCard>
         ))}

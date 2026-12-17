@@ -332,7 +332,7 @@ async function homeData(user: SessionUser | null) {
     const selected = take(items, limit);
     if (selected.length) sections.push({ key, title, reason, items: selected });
   };
-  add("latest", "Latest Productions", "The most recent work published on GadMediaHouse.", latest, 12);
+  add("latest", "Latest Productions", "The most recent work published on Gad Shingiro Portfolio.", latest, 12);
   add("trending", "Trending Now", "The most viewed published productions.", trending, 10);
   add("documentaries", "Documentary videos", "Short and long-form documentary work.", documentaries, 8);
   add("highlights", "Event Highlight", "Short vertical moments.", highlights, 8);
@@ -533,7 +533,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         streamingConfigured: false,
         livekitMissing: [],
         maxUploadMb: uploadLimitMb(),
-        site: site?.value || { name: "GadMediaHouse", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
+        site: site?.value || { name: "Gad Shingiro Portfolio", ownerName: "Gad Shingiro", tagline: "Stories worth keeping." },
         portfolioPublished: Boolean((portfolio?.value as Record<string, unknown> | null)?.published),
       },
     });
@@ -1186,7 +1186,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     }
     if (sourceType === "direct_url") {
       const candidate = sourceUrl || mediaUrl || "";
-      if (!isRecognizedVideoUrl(candidate)) fail("A valid direct .mp4/.webm video URL is required.");
+      if (!isRecognizedVideoUrl(candidate)) fail("A valid direct video URL is required.");
       sourceUrl = sourceUrl || candidate;
       mediaUrl = mediaUrl || candidate;
     }
@@ -1262,7 +1262,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     }
     if (effectiveSourceType === "direct_url") {
       const candidate = sourceUrlValue || mediaUrlValue || "";
-      if (!isRecognizedVideoUrl(candidate)) fail("A valid direct .mp4/.webm video URL is required.");
+      if (!isRecognizedVideoUrl(candidate)) fail("A valid direct video URL is required.");
       sourceUrlValue = candidate;
       mediaUrlValue = mediaUrlValue || candidate;
     }
@@ -1889,6 +1889,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
 async function route(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
   try {
     return await handle(request, context);
+    
   } catch (error) {
     if (error instanceof HttpError) return json({ error: error.message }, error.status);
     const message = error instanceof Error ? error.message : "Unexpected server error.";

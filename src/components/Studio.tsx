@@ -483,7 +483,7 @@ export function AuthPage() {
         body: JSON.stringify({ email, password, name }),
       });
       await refresh();
-      toast("Account created. Welcome to GadMediaHouse.", "success");
+      toast("Account created. Welcome to Gad Shingiro Portfolio.", "success");
       router.replace("/");
     });
   };
@@ -494,7 +494,7 @@ export function AuthPage() {
         <div className="auth-brand">
           <span className="brand-mark large">G</span>
           <div>
-            <span className="eyebrow">GadMediaHouse</span>
+            <span className="eyebrow">Gad Shingiro Portfolio</span>
             <h1>{mode === "owner" ? "Owner sign in" : viewerMode === "signin" ? "Viewer sign in" : "Create viewer account"}</h1>
           </div>
         </div>
@@ -621,7 +621,7 @@ function StudioDashboard() {
       <PageHead
         eyebrow="Creator studio"
         title={`Welcome${user?.name ? `, ${user.name}` : ""}`}
-        subtitle="Everything published, requested and discussed on GadMediaHouse."
+        subtitle="Everything published, requested and discussed on Gad Shingiro Portfolio."
       >
         <Link href="/studio/upload" className="btn btn-neon"><Icon name="plus" size={16} /> New production</Link>
         <Link href="/studio/portfolio" className="btn"><Icon name="portfolio" size={16} /> Portfolio editor</Link>
@@ -803,7 +803,8 @@ function UploadFormPage() {
   const [uploadMessage, setUploadMessage] = useState("");
   const [thumbBusy, setThumbBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState("");
-  const [sourceMode, setSourceMode] = useState<"upload" | "url">("upload");
+  const [sourceMode, setSourceMode] = useState<"upload" | "url">("url");
+  const [imageUrlInput, setImageUrlInput] = useState("");
   const [storageProvider, setStorageProvider] = useState<"auto" | "vercel_blob" | "cloudflare_r2">("auto");
   const [videoUrlInput, setVideoUrlInput] = useState("");
   const [urlResolving, setUrlResolving] = useState(false);
@@ -950,7 +951,7 @@ function UploadFormPage() {
     setError("");
     if (form.title.trim().length < 2) return setError("Give the production a title of at least 2 characters.");
     if (form.sourceType === "youtube_embed" && !form.externalId) return setError("Validate a YouTube URL first.");
-    if (!form.mediaUrl && form.sourceType !== "youtube_embed") return setError(isAudio ? "Upload the audio file first." : form.type === "IMAGE" ? "Upload the photograph first." : sourceMode === "url" ? "Validate a video URL first." : "Upload the media file first.");
+    if (!form.mediaUrl && form.sourceType !== "youtube_embed") return setError(isAudio ? "Add an audio URL or upload the audio file first." : form.type === "IMAGE" ? "Add a photograph URL or upload the photograph first." : sourceMode === "url" ? "Validate a video URL first." : "Upload the media file first.");
     if (status === "SCHEDULED" && !form.scheduledAt) return setError("Choose the date and time for the scheduled release.");
     setBusy(true);
     try {
@@ -1001,13 +1002,16 @@ function UploadFormPage() {
                   type="button"
                   className={cx("type-chip", form.type === type && "active")}
                   disabled={uploading}
-                  onClick={() => update({
+                  onClick={() => {
+                    if (type === "IMAGE") setSourceMode("url");
+                    update({
                     type,
                     mediaUrl: "",
                     mediaKey: "",
                     docLength: type === "HIGHLIGHT" ? "SHORT" : "LONG",
                     collection: type === "IMAGE" ? (form.collection || "Fashion") : form.collection,
-                  })}
+                    });
+                  }}
                 >
                   <Icon name={type === "VIDEO" ? "video" : type === "HIGHLIGHT" ? "highlights" : type === "DOCUMENTARY" ? "documentary" : "image"} size={16} />
                   {TYPE_LABEL[type]}
@@ -1015,18 +1019,16 @@ function UploadFormPage() {
               ))}
             </div>
 
-                        {form.type !== "IMAGE" && (
-              <div className="source-mode-switch">
+            <div className="source-mode-switch">
                 <button type="button" className={cx("type-chip", sourceMode === "upload" && "active")} onClick={() => setSourceMode("upload")} disabled={uploading}>
                   <Icon name="upload" size={15} /> Upload from computer
                 </button>
                 <button type="button" className={cx("type-chip", sourceMode === "url" && "active")} onClick={() => setSourceMode("url")} disabled={uploading}>
-                  <Icon name="play" size={15} /> Import from YouTube / Video URL
+                  <Icon name={form.type === "IMAGE" ? "image" : isAudio ? "audio" : "play"} size={15} /> {form.type === "IMAGE" ? "Use photo image URL" : isAudio ? "Use audio URL" : "Import from YouTube / Video URL"}
                 </button>
-              </div>
-            )}
+            </div>
 
-            {(sourceMode === "upload" || form.type === "IMAGE") ? (
+            {sourceMode === "upload" ? (
               <>
                 <div className="field" style={{ marginBottom: 10 }}>
                   <span>Storage provider</span>
@@ -1064,12 +1066,53 @@ function UploadFormPage() {
               </>
             ) : (
               <div className="url-import-box">
+                {(form.type === "IMAGE" || isAudio) && (
+                  <>
+                    <Field
+                      label={form.type === "IMAGE" ? "Photo image URL" : "Audio file URL"}
+                      value={imageUrlInput}
+                      onChange={setImageUrlInput}
+                      placeholder={form.type === "IMAGE" ? "https://example.com/photograph.jpg" : "https://example.com/audio.mp3"}
+                      hint={form.type === "IMAGE" ? "Paste a direct public photo URL. This is the preferred method." : "Paste a direct public audio URL (for example MP3, M4A, or WAV)."}
+                    />
+                    <div className="button-row" style={{ marginTop: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => {
+                          const url = imageUrlInput.trim();
+                          if (!/^https?:\/\//i.test(url) && !url.startsWith("/")) {
+                            setError(form.type === "IMAGE" ? "Enter a direct photo image URL." : "Enter a direct audio file URL.");
+                            return;
+                          }
+                          update({
+                            mediaUrl: url,
+                            sourceUrl: url,
+                            sourceType: "direct_url",
+                            externalId: "",
+                            ...(form.type === "IMAGE" ? { thumbnailUrl: url } : {}),
+                          });
+                          setError("");
+                          toast(form.type === "IMAGE" ? "Photo URL ready." : "Audio URL ready.", "success");
+                        }}
+                        disabled={!imageUrlInput.trim()}
+                      >
+                        {form.type === "IMAGE" ? "Use photo URL" : "Use audio URL"}
+                      </button>
+                      {form.sourceType === "direct_url" && form.mediaUrl && <span className="pill ok">{form.type === "IMAGE" ? "Photo URL ready" : "Audio URL ready"}</span>}
+                    </div>
+                    {form.mediaUrl && form.type === "IMAGE" && <img className="editor-preview-image" src={form.mediaUrl} alt="Photo URL preview" />}
+                    {form.mediaUrl && isAudio && <audio controls src={form.mediaUrl} />}
+                  </>
+                )}
+                {form.type !== "IMAGE" && !isAudio && (
+                <>
                 <Field
                   label="YouTube or direct video URL"
                   value={videoUrlInput}
                   onChange={setVideoUrlInput}
-                  placeholder="https://www.youtube.com/watch?v=... or https://example.com/video.mp4"
-                  hint="Supported: YouTube watch/youtu.be/Shorts links and direct .mp4/.webm URLs. YouTube videos are embedded (not downloaded)."
+                  placeholder="https://www.youtube.com/watch?v=... or https://example.com/video"
+                  hint="Supports YouTube links and direct public video URLs, including extensionless CDN and signed URLs."
                 />
                 <div className="button-row" style={{ marginTop: 8 }}>
                   <button type="button" className="btn btn-primary" onClick={() => void resolveVideoUrl()} disabled={urlResolving || !videoUrlInput.trim()}>
@@ -1095,6 +1138,8 @@ function UploadFormPage() {
                 {form.sourceType === "direct_url" && form.mediaUrl && (
                   <p className="muted small" style={{ marginTop: 8 }}>Direct video URL accepted: <code style={{ wordBreak: "break-all" }}>{form.mediaUrl}</code></p>
                 )}
+                </>
+                )}
               </div>
             )}
 
@@ -1110,6 +1155,13 @@ function UploadFormPage() {
                     {form.thumbnailUrl && <button type="button" className="btn small danger" onClick={() => update({ thumbnailUrl: "" })}>Remove</button>}
                   </div>
                   {form.thumbnailUrl && <img className="editor-preview-image" src={form.thumbnailUrl} alt="" />}
+                  <Field
+                    label="Thumbnail image URL"
+                    value={form.thumbnailUrl}
+                    onChange={(value) => update({ thumbnailUrl: value.trim() })}
+                    placeholder="https://example.com/thumbnail.jpg"
+                    hint="Use a direct image URL from elsewhere, or upload a thumbnail."
+                  />
                 </div>
                 <Field label="Duration (seconds)" type="number" value={form.duration} onChange={(value) => update({ duration: value.replace(/[^\d]/g, "") })} />
               </div>
@@ -1170,9 +1222,15 @@ function UploadFormPage() {
                 </div>
                 <Field label="Part title" value={part.title} onChange={(value) => update({ parts: form.parts.map((item, itemIndex) => itemIndex === index ? { ...item, title: value } : item) })} />
                 <Area label="Part description" rows={2} value={part.description} onChange={(value) => update({ parts: form.parts.map((item, itemIndex) => itemIndex === index ? { ...item, description: value } : item) })} />
+                <Field
+                  label="Part video URL (optional)"
+                  value={part.mediaUrl}
+                  onChange={(value) => update({ parts: form.parts.map((item, itemIndex) => itemIndex === index ? { ...item, mediaUrl: value.trim() } : item) })}
+                  placeholder="https://example.com/part-video"
+                />
                 <div className="button-row">
                   <UploadButton
-                    label={part.mediaUrl ? "Replace part video" : "Upload part video"}
+                    label={part.mediaUrl ? "Replace part video by upload" : "Or upload part video"}
                     accept="video/*"
                     kind="video"
                     small
@@ -1564,8 +1622,22 @@ function ContentManagerInner() {
                         <option value="direct_url">Direct video URL</option>
                       </select>
                     </label>
-                    <Field label="External/source URL" value={draft.sourceUrl} onChange={(v) => patch({ sourceUrl: v })} placeholder="https://youtube.com/watch?v=... or direct .mp4 URL" />
+                    <Field label="External/source URL" value={draft.sourceUrl} onChange={(v) => patch({ sourceUrl: v })} placeholder="https://youtube.com/watch?v=... or direct public video URL" />
                   </div>
+                  <Field
+                    label="Main media URL (video, audio, or image)"
+                    value={draft.sourceType === "direct_url" ? draft.mediaUrl : ""}
+                    onChange={(value) => {
+                      const url = value.trim();
+                      patch({
+                        mediaUrl: url,
+                        sourceUrl: url,
+                        sourceType: url ? "direct_url" : "upload",
+                        externalId: "",
+                      });
+                    }}
+                    placeholder="https://example.com/media"
+                  />
                   {draft.sourceType === "youtube_embed" && (
                     <div className="form-grid two" style={{ marginTop: 10 }}>
                       <Field label="YouTube video ID" value={draft.externalId} onChange={(v) => patch({ externalId: v.trim() })} placeholder="e.g. dQw4w9WgXcQ" />
@@ -1615,6 +1687,13 @@ function ContentManagerInner() {
                         {draft.thumbnailUrl && <button type="button" className="btn small danger" onClick={() => patch({ thumbnailUrl: "" })}>Remove</button>}
                       </div>
                       {draft.thumbnailUrl && <img className="editor-preview-image" src={draft.thumbnailUrl} alt="" />}
+                      <Field
+                        label="Thumbnail image URL"
+                        value={draft.thumbnailUrl}
+                        onChange={(value) => patch({ thumbnailUrl: value.trim() })}
+                        placeholder="https://example.com/thumbnail.jpg"
+                        hint="Paste a direct public image URL."
+                      />
                     </div>
                   </div>
                 </section>
@@ -1636,8 +1715,14 @@ function ContentManagerInner() {
                         <Field label="Duration (seconds)" type="number" value={part.duration} onChange={(value) => setPart(index, { duration: value.replace(/[^\d]/g, "") })} />
                       </div>
                       <Area label="Description" rows={2} value={part.description} onChange={(value) => setPart(index, { description: value })} />
+                      <Field
+                        label="Part video URL"
+                        value={part.mediaUrl}
+                        onChange={(value) => setPart(index, { mediaUrl: value.trim() })}
+                        placeholder="https://example.com/part-video"
+                      />
                       <div className="button-row">
-                        <UploadButton label="Replace part video" accept="video/*" kind="video" small storage={effectiveStorage} onUploaded={(result) => setPart(index, { mediaUrl: result.url })} />
+                        <UploadButton label="Or replace part video by upload" accept="video/*" kind="video" small storage={effectiveStorage} onUploaded={(result) => setPart(index, { mediaUrl: result.url })} />
                         {part.mediaUrl && <a className="link-btn" href={part.mediaUrl} target="_blank" rel="noreferrer">Open file</a>}
                       </div>
                     </div>
@@ -2070,8 +2155,11 @@ function SettingsInner() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploadingMarquee, setUploadingMarquee] = useState(false);
-  const [tab, setTab] = useState<"appearance" | "marquee" | "site" | "account">("appearance");
+  const [uploadingBranding, setUploadingBranding] = useState(false);
+  const [tab, setTab] = useState<"appearance" | "branding" | "marquee" | "site" | "account">("appearance");
   const marqueeInputRef = useRef<HTMLInputElement>(null);
+  const navLogoInputRef = useRef<HTMLInputElement>(null);
+  const homepageLogoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setDraft(theme);
@@ -2142,6 +2230,27 @@ function SettingsInner() {
       toast(caught instanceof Error ? caught.message : "Could not upload the marquee image.", "error");
     } finally {
       setUploadingMarquee(false);
+    }
+  };
+
+  const uploadBrandingImage = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+    target: "nav" | "homepage" | "hero"
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setUploadingBranding(true);
+    try {
+      const result = await uploadFile(file, "image", themeStorage);
+      if (target === "nav") update({ navLogo: result.url });
+      if (target === "homepage") update({ homepageLogo: result.url });
+      if (target === "hero") update({ homepageHeroBackground: result.url });
+      toast("Image uploaded. Save branding to publish it.", "success");
+    } catch (caught) {
+      toast(caught instanceof Error ? caught.message : "Could not upload the branding image.", "error");
+    } finally {
+      setUploadingBranding(false);
     }
   };
 
@@ -2219,9 +2328,10 @@ function SettingsInner() {
   const marqueeImage = draft.marqueeImage.trim();
   const marqueeHasContent = Boolean(marqueeText || marqueeImage);
   const marqueeDuration = `${Math.min(90, Math.max(4, 360 / Math.max(6, draft.marqueeSpeed)))}s`;
-  const saveLabel = busy ? "Saving…" : tab === "marquee" ? "Save marquee" : tab === "site" ? "Save site & portfolio" : tab === "account" ? "Save account" : "Save appearance";
+  const saveLabel = busy ? "Saving…" : tab === "marquee" ? "Save marquee" : tab === "branding" ? "Save portfolio branding" : tab === "site" ? "Save site & portfolio" : tab === "account" ? "Save account" : "Save appearance";
   const saveCurrent = () => {
     if (tab === "marquee") return saveTheme("Marquee saved for every visitor.");
+    if (tab === "branding") return saveTheme("Portfolio branding and homepage appearance saved.");
     if (tab === "site") return saveSite();
     if (tab === "account") return saveProfile();
     return saveTheme();
@@ -2230,14 +2340,14 @@ function SettingsInner() {
   return (
     <div className="page studio-page">
       <PageHead eyebrow="Owner settings" title="Settings" subtitle="Shape the appearance, marquee, site identity and your account.">
-        {(tab === "appearance" || tab === "marquee" || tab === "site") && (
+        {(tab === "appearance" || tab === "branding" || tab === "marquee" || tab === "site") && (
           <button type="button" className="btn" onClick={reloadSaved}><Icon name="eye" size={16} /> Revert preview</button>
         )}
         <button type="button" className="btn btn-neon" onClick={() => void saveCurrent()} disabled={busy}>{saveLabel}</button>
       </PageHead>
 
       <div className="settings-tabs">
-        {([["appearance", "Appearance"], ["marquee", "Marquee"], ["site", "Site & portfolio"], ["account", "Account & system"]] as const).map(([value, label]) => (
+        {([["appearance", "Appearance"], ["branding", "Portfolio Branding & Appearance"], ["marquee", "Marquee"], ["site", "Site & portfolio"], ["account", "Account & system"]] as const).map(([value, label]) => (
           <button key={value} type="button" className={cx(tab === value && "active")} onClick={() => setTab(value)}>{label}</button>
         ))}
       </div>
@@ -2258,13 +2368,144 @@ function SettingsInner() {
           <section className="panel preview-panel">
             <div className="panel-head"><h2>Live preview</h2></div>
             <div className="preview-card">
-              <span className="eyebrow"><span className="live-dot on" /> GadMediaHouse</span>
+              <span className="eyebrow"><span className="live-dot on" /> Gad Shingiro Portfolio</span>
               <h3>Stories worth keeping.</h3>
               <div className="button-row">
                 <button type="button" className="btn btn-neon">Primary action</button>
                 <button type="button" className="btn">Secondary</button>
               </div>
               <div className="preview-chips"><span>Documentary videos</span><span>The Visual Experience</span><span>Event Highlight</span></div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {tab === "branding" && (
+        <div className="settings-grid">
+          <section className="panel">
+            <div className="panel-head"><h2>Navigation logo</h2><span className="pill ok">Independent</span></div>
+            <p className="muted small">Use a logo URL first, or upload a replacement as a secondary option.</p>
+            {draft.navLogo && <img className="branding-preview-image nav" src={draft.navLogo} alt="Navigation logo preview" />}
+            <div className="button-row">
+              <button type="button" className="btn small" onClick={() => navLogoInputRef.current?.click()} disabled={uploadingBranding}>
+                <Icon name="upload" size={14} /> {uploadingBranding ? "Uploading…" : "Upload navigation logo"}
+              </button>
+              <button type="button" className="btn small" onClick={() => update({ navLogo: "" })}>Remove</button>
+              <input ref={navLogoInputRef} type="file" accept="image/*" onChange={(event) => void uploadBrandingImage(event, "nav")} hidden />
+            </div>
+            <Field
+              label="Navigation logo image URL"
+              value={draft.navLogo}
+              onChange={(value) => update({ navLogo: value.trim() })}
+              placeholder="https://example.com/gad-shingiro-logo.png"
+              hint="Enter a direct public image URL, or use the upload button."
+            />
+            <label className="field"><span>Navigation logo width: {draft.navLogoWidth}px</span><input type="range" min="40" max="500" value={draft.navLogoWidth} onChange={(event) => update({ navLogoWidth: Number(event.target.value) })} /></label>
+            <label className="field"><span>Navigation logo height: {draft.navLogoHeight}px</span><input type="range" min="20" max="180" value={draft.navLogoHeight} onChange={(event) => update({ navLogoHeight: Number(event.target.value) })} /></label>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head"><h2>Homepage logo</h2><span className="pill ok">Live preview</span></div>
+            <p className="muted small">This logo is separate from the navigation logo.</p>
+            {draft.homepageLogo && <img className="branding-preview-image" src={draft.homepageLogo} alt="Homepage logo preview" style={{ width: draft.homepageLogoWidth, height: draft.homepageLogoHeight, opacity: draft.homepageLogoOpacity }} />}
+            <div className="button-row">
+              <button type="button" className="btn small" onClick={() => homepageLogoInputRef.current?.click()} disabled={uploadingBranding}>
+                <Icon name="upload" size={14} /> {uploadingBranding ? "Uploading…" : "Upload homepage logo"}
+              </button>
+              <button type="button" className="btn small" onClick={() => update({ homepageLogo: "" })}>Remove</button>
+              <input ref={homepageLogoInputRef} type="file" accept="image/*" onChange={(event) => void uploadBrandingImage(event, "homepage")} hidden />
+            </div>
+            <Field
+              label="Homepage logo image URL"
+              value={draft.homepageLogo}
+              onChange={(value) => update({ homepageLogo: value.trim() })}
+              placeholder="https://example.com/homepage-logo.png"
+              hint="Use a direct image URL if the logo is hosted elsewhere."
+            />
+            <label className="field"><span>Logo width: {draft.homepageLogoWidth}px</span><input type="range" min="80" max="1000" value={draft.homepageLogoWidth} onChange={(event) => update({ homepageLogoWidth: Number(event.target.value) })} /></label>
+            <label className="field"><span>Logo height: {draft.homepageLogoHeight}px</span><input type="range" min="40" max="300" value={draft.homepageLogoHeight} onChange={(event) => update({ homepageLogoHeight: Number(event.target.value) })} /></label>
+            <label className="field"><span>Logo opacity: {Math.round(draft.homepageLogoOpacity * 100)}%</span><input type="range" min="0.05" max="1" step="0.05" value={draft.homepageLogoOpacity} onChange={(event) => update({ homepageLogoOpacity: Number(event.target.value) })} /></label>
+            <label className="field">
+              <span>Homepage logo placement</span>
+              <select value={draft.homepageLogoMode} onChange={(event) => update({ homepageLogoMode: event.target.value as "front" | "behind" | "nav" })}>
+                <option value="front">In front of homepage content</option>
+                <option value="behind">Behind homepage content</option>
+                <option value="nav">Normal navigation logo only</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Logo alignment</span>
+              <select value={draft.homepageLogoPosition} onChange={(event) => update({ homepageLogoPosition: event.target.value as "left" | "center" | "right" })}>
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+            <label className="field"><span>Horizontal position: {draft.homepageLogoPositionX}%</span><input type="range" min="0" max="100" value={draft.homepageLogoPositionX} onChange={(event) => update({ homepageLogoPositionX: Number(event.target.value) })} /></label>
+            <label className="field"><span>Vertical position: {draft.homepageLogoPositionY}%</span><input type="range" min="0" max="100" value={draft.homepageLogoPositionY} onChange={(event) => update({ homepageLogoPositionY: Number(event.target.value) })} /></label>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head"><h2>Homepage hero appearance</h2></div>
+            <Field label="Hero text" value={draft.homepageHeroText} onChange={(value) => update({ homepageHeroText: value })} placeholder="A custom introduction for the first page" />
+            <label className="field">
+              <span>Text position</span>
+              <select value={draft.homepageHeroTextAlign} onChange={(event) => update({ homepageHeroTextAlign: event.target.value as "left" | "center" | "right" })}>
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Background image position</span>
+              <select value={draft.homepageHeroImagePosition} onChange={(event) => update({ homepageHeroImagePosition: event.target.value as "left" | "center" | "right" })}>
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Image display mode</span>
+              <select value={draft.homepageHeroImageDisplay} onChange={(event) => update({ homepageHeroImageDisplay: event.target.value as "cover" | "contain" })}>
+                <option value="cover">Cover</option>
+                <option value="contain">Contain</option>
+              </select>
+            </label>
+            <label className="field"><span>Background opacity: {Math.round(draft.homepageHeroBackgroundOpacity * 100)}%</span><input type="range" min="0.1" max="1" step="0.05" value={draft.homepageHeroBackgroundOpacity} onChange={(event) => update({ homepageHeroBackgroundOpacity: Number(event.target.value) })} /></label>
+            <label className="field"><span>Homepage spacing: {draft.homepageSpacing}px</span><input type="range" min="0" max="80" value={draft.homepageSpacing} onChange={(event) => update({ homepageSpacing: Number(event.target.value) })} /></label>
+            <Field
+              label="Hero background image URL"
+              value={draft.homepageHeroBackground}
+              onChange={(value) => update({ homepageHeroBackground: value.trim() })}
+              placeholder="https://example.com/portfolio-hero.jpg"
+              hint="Direct public image URL. It appears in the preview and public homepage."
+            />
+            <div className="button-row">
+              <button type="button" className="btn small" onClick={() => {
+                const input = document.createElement("input");
+                input.type = "file";
+                input.accept = "image/*";
+                input.onchange = (event) => void uploadBrandingImage(event as unknown as React.ChangeEvent<HTMLInputElement>, "hero");
+                input.click();
+              }}>Upload hero background</button>
+              {draft.homepageHeroBackground && <button type="button" className="btn small" onClick={() => update({ homepageHeroBackground: "" })}>Remove background</button>}
+            </div>
+            {draft.homepageHeroBackground && <img className="branding-preview-image" src={draft.homepageHeroBackground} alt="Hero background preview" />}
+          </section>
+
+          <section className="panel preview-panel">
+            <div className="panel-head"><h2>Branding preview</h2><span className="pill ok">Before saving</span></div>
+            <div className="branding-live-preview" style={{ backgroundImage: draft.homepageHeroBackground ? `linear-gradient(rgba(0,0,0,.55),rgba(0,0,0,.55)), url(${draft.homepageHeroBackground})` : undefined, backgroundPosition: draft.homepageHeroImagePosition, backgroundSize: draft.homepageHeroImageDisplay }}>
+              {draft.homepageLogoMode === "behind" && draft.homepageLogo && <img className="branding-preview-backdrop" src={draft.homepageLogo} alt="" style={{ width: draft.homepageLogoWidth, height: draft.homepageLogoHeight, opacity: draft.homepageLogoOpacity }} />}
+              {draft.homepageLogoMode !== "behind" && draft.homepageLogoMode !== "nav" && draft.homepageLogo && <img className="branding-preview-logo" src={draft.homepageLogo} alt="Gad Shingiro Portfolio" style={{ width: draft.homepageLogoWidth, height: draft.homepageLogoHeight, opacity: draft.homepageLogoOpacity }} />}
+              <div style={{ textAlign: draft.homepageHeroTextAlign }}>
+                <h3>{draft.homepageHeroText || "Gad Shingiro Portfolio"}</h3>
+                <p>Homepage branding preview</p>
+              </div>
+            </div>
+            <div className="button-row">
+              <button type="button" className="btn" onClick={previewPortfolio}><Icon name="eye" size={16} /> Preview on public homepage</button>
+              <button type="button" className="btn btn-neon" onClick={() => void saveTheme("Portfolio branding and homepage appearance saved.")} disabled={busy}>Save changes</button>
             </div>
           </section>
         </div>

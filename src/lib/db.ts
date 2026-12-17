@@ -28,6 +28,24 @@ if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
  * ------------------------------------------------------------------------- */
 
 export type ThemeConfig = {
+  navLogo: string;
+  navLogoWidth: number;
+  navLogoHeight: number;
+  homepageLogo: string;
+  homepageLogoWidth: number;
+  homepageLogoHeight: number;
+  homepageLogoMode: "front" | "behind" | "nav";
+  homepageLogoPosition: "left" | "center" | "right";
+  homepageLogoPositionX: number;
+  homepageLogoPositionY: number;
+  homepageLogoOpacity: number;
+  homepageHeroBackground: string;
+  homepageHeroText: string;
+  homepageHeroTextAlign: "left" | "center" | "right";
+  homepageHeroBackgroundOpacity: number;
+  homepageHeroImagePosition: "left" | "center" | "right";
+  homepageHeroImageDisplay: "cover" | "contain";
+  homepageSpacing: number;
   mode: "dark" | "light" | "auto";
   bg: string;
   sidebarBg: string;
@@ -79,6 +97,24 @@ export type ThemeConfig = {
 };
 
 export const DEFAULT_THEME: ThemeConfig = {
+  navLogo: "/assets/gad-shingiro-portfolio.png",
+  navLogoWidth: 220,
+  navLogoHeight: 58,
+  homepageLogo: "/assets/gad-shingiro-portfolio.png",
+  homepageLogoWidth: 620,
+  homepageLogoHeight: 170,
+  homepageLogoMode: "front",
+  homepageLogoPosition: "center",
+  homepageLogoPositionX: 50,
+  homepageLogoPositionY: 50,
+  homepageLogoOpacity: 1,
+  homepageHeroBackground: "",
+  homepageHeroText: "",
+  homepageHeroTextAlign: "left",
+  homepageHeroBackgroundOpacity: 0.72,
+  homepageHeroImagePosition: "center",
+  homepageHeroImageDisplay: "cover",
+  homepageSpacing: 24,
   mode: "auto",
   bg: "#000000",
   sidebarBg: "#080808",
@@ -152,6 +188,14 @@ function optionalFont(value: unknown, fallback: string): string {
   if (trimmed === "") return "";
   return FONT_RE.test(trimmed) && trimmed.length <= 120 ? trimmed : fallback;
 }
+function imageUrl(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  if (trimmed === "") return "";
+  if (trimmed.startsWith("/")) return trimmed.slice(0, 800);
+  if (/^https?:\/\//i.test(trimmed)) return trimmed.slice(0, 800);
+  return fallback;
+}
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
@@ -165,6 +209,24 @@ export function normalizeTheme(input: unknown): ThemeConfig {
   const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const d = DEFAULT_THEME;
   return {
+    navLogo: imageUrl(raw.navLogo, d.navLogo),
+    navLogoWidth: num(raw.navLogoWidth, d.navLogoWidth, 40, 500),
+    navLogoHeight: num(raw.navLogoHeight, d.navLogoHeight, 20, 180),
+    homepageLogo: imageUrl(raw.homepageLogo, d.homepageLogo),
+    homepageLogoWidth: num(raw.homepageLogoWidth, d.homepageLogoWidth, 80, 1000),
+    homepageLogoHeight: num(raw.homepageLogoHeight, d.homepageLogoHeight, 40, 300),
+    homepageLogoMode: raw.homepageLogoMode === "behind" || raw.homepageLogoMode === "nav" ? raw.homepageLogoMode : "front",
+    homepageLogoPosition: raw.homepageLogoPosition === "left" || raw.homepageLogoPosition === "right" ? raw.homepageLogoPosition : "center",
+    homepageLogoPositionX: num(raw.homepageLogoPositionX, d.homepageLogoPositionX, 0, 100),
+    homepageLogoPositionY: num(raw.homepageLogoPositionY, d.homepageLogoPositionY, 0, 100),
+    homepageLogoOpacity: num(raw.homepageLogoOpacity, d.homepageLogoOpacity, 0.05, 1),
+    homepageHeroBackground: imageUrl(raw.homepageHeroBackground, d.homepageHeroBackground),
+    homepageHeroText: text(raw.homepageHeroText, d.homepageHeroText, 240),
+    homepageHeroTextAlign: raw.homepageHeroTextAlign === "center" || raw.homepageHeroTextAlign === "right" ? raw.homepageHeroTextAlign : "left",
+    homepageHeroBackgroundOpacity: num(raw.homepageHeroBackgroundOpacity, d.homepageHeroBackgroundOpacity, 0.1, 1),
+    homepageHeroImagePosition: raw.homepageHeroImagePosition === "left" || raw.homepageHeroImagePosition === "right" ? raw.homepageHeroImagePosition : "center",
+    homepageHeroImageDisplay: raw.homepageHeroImageDisplay === "contain" ? "contain" : "cover",
+    homepageSpacing: num(raw.homepageSpacing, d.homepageSpacing, 0, 80),
     mode: raw.mode === "light" ? "light" : raw.mode === "auto" ? "auto" : "dark",
     bg: color(raw.bg, d.bg),
     sidebarBg: color(raw.sidebarBg, d.sidebarBg),

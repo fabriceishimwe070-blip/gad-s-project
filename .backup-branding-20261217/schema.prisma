@@ -1,0 +1,365 @@
+// GadMediaHouse - Prisma schema (Neon PostgreSQL)
+// Made by Programmer Ishimwe Fabrice.
+//
+// DATABASE_URL          -> Neon POOLED connection (runtime)
+// DATABASE_URL_UNPOOLED -> Neon DIRECT connection (migrations / Prisma CLI)
+//
+// Large media files are NOT stored in PostgreSQL. Only metadata and
+// storage URLs/keys live here; bytes live in object storage.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum Role {
+  OWNER
+  VISITOR
+}
+
+enum MediaType {
+  VIDEO
+  HIGHLIGHT
+  DOCUMENTARY
+  AUDIO
+  IMAGE
+}
+
+enum PublishStatus {
+  DRAFT
+  PUBLISHED
+  SCHEDULED
+  ARCHIVED
+}
+
+enum ProcessingStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum CommentStatus {
+  VISIBLE
+  HIDDEN
+}
+
+enum LiveStatus {
+  OFFLINE
+  LIVE
+  ENDED
+}
+
+enum NotificationType {
+  DOWNLOAD_REQUEST
+  COMMENT
+  CONTACT
+  UPLOAD
+  LIVESTREAM
+  SYSTEM
+}
+
+model User {
+  id                  String   @id @default(cuid())
+  email               String   @unique
+  name                String?
+  passwordHash        String?
+  role                Role     @default(VISITOR)
+  emailVerified       Boolean  @default(false)
+  personalizationOptOut Boolean @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  sessions         Session[]
+  likes            Like[]
+  comments         Comment[]
+  downloadRequests DownloadRequest[] @relation("UserDownloads")
+  decidedDownloads DownloadRequest[] @relation("DecidedDownloads")
+  viewEvents       ViewEvent[]
+  interests        ViewerInterest[]
+  liveComments     LiveComment[]
+
+  @@index([role])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model VerificationCode {
+  id        String    @id @default(cuid())
+  email     String
+  codeHash  String
+  purpose   String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([email, purpose])
+  @@index([expiresAt])
+}
+
+model Production {
+  id              String           @id @default(cuid())
+  slug            String           @unique
+  type            MediaType
+  title           String
+  description     String           @default("")
+  category        String           @default("General")
+  thumbnailUrl    String?
+  mediaUrl        String?
+  storageKey      String?
+  // Source/origin of the media. Backward compatible default for existing rows.
+  // Values: upload | vercel_blob | cloudflare_r2 | youtube_embed | direct_url
+  sourceType      String           @default("upload")
+  sourceUrl       String?          // original external URL (YouTube/direct URL imports)
+  externalId      String?          // provider-specific id (e.g. YouTube video ID)
+  artist          String?
+  captionsUrl     String?
+  duration        Int?
+  status          PublishStatus    @default(DRAFT)
+  processing      ProcessingStatus @default(PENDING)
+  publishedAt     DateTime?
+  scheduledAt     DateTime?
+  viewCount       Int              @default(0)
+  likeCount       Int              @default(0)
+  commentCount    Int              @default(0)
+  downloadAllowed Boolean          @default(false)
+  featured        Boolean          @default(false)
+  sortOrder       Int              @default(0)
+  collection      String?
+  collectionOrder Int              @default(0)
+  inMusicLibrary  Boolean          @default(false)
+  isDefaultTrack  Boolean          @default(false)
+  docLength       String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  parts     ProductionPart[]
+  chapters  Chapter[]
+  likes     Like[]
+  comments  Comment[]
+  downloads DownloadRequest[]
+  views     ViewEvent[]
+
+  @@index([type, status, publishedAt])
+  @@index([status, publishedAt])
+  @@index([category])
+  @@index([featured, sortOrder])
+  @@index([inMusicLibrary])
+  @@index([sourceType])
+}
+
+model ProductionPart {
+  id           String   @id @default(cuid())
+  productionId String
+  title        String
+  description  String   @default("")
+  mediaUrl     String?
+  thumbnailUrl String?
+  duration     Int?
+  order        Int      @default(0)
+  createdAt    DateTime @default(now())
+  production   Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+
+  @@index([productionId, order])
+}
+
+model Chapter {
+  id           String     @id @default(cuid())
+  productionId String
+  title        String
+  startSeconds Int
+  order        Int        @default(0)
+  production   Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+
+  @@index([productionId, order])
+}
+
+model Like {
+  id           String     @id @default(cuid())
+  productionId String
+  userId       String
+  createdAt    DateTime   @default(now())
+  production   Production @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([productionId, userId])
+  @@index([userId])
+}
+
+model Comment {
+  id           String        @id @default(cuid())
+  productionId String
+  userId       String
+  body         String
+  status       CommentStatus @default(VISIBLE)
+  createdAt    DateTime      @default(now())
+  production   Production    @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([productionId, status, createdAt])
+  @@index([userId])
+}
+
+model DownloadRequest {
+  id             String        @id @default(cuid())
+  productionId   String
+  userId         String?
+  email          String
+  status         RequestStatus @default(PENDING)
+  tokenHash      String?       @unique
+  tokenExpiresAt DateTime?
+  note           String?
+  downloadCount  Int           @default(0)
+  requestedAt    DateTime      @default(now())
+  decidedAt      DateTime?
+  decidedById    String?
+  production     Production    @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  user           User?         @relation("UserDownloads", fields: [userId], references: [id], onDelete: SetNull)
+  decidedBy      User?         @relation("DecidedDownloads", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([status, requestedAt])
+  @@index([productionId])
+  @@index([email])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  type      NotificationType
+  title     String
+  body      String
+  link      String?
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@index([read, createdAt])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorEmail String?
+  action     String
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Theme {
+  id        String   @id @default("default")
+  config    Json
+  updatedAt DateTime @updatedAt
+}
+
+model PortfolioSection {
+  id           String   @id @default(cuid())
+  kind         String
+  title        String
+  content      Json
+  draftContent Json?
+  published    Boolean  @default(false)
+  visible      Boolean  @default(true)
+  order        Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([order])
+}
+
+model LiveStream {
+  id           String     @id @default(cuid())
+  title        String
+  description  String     @default("")
+  status       LiveStatus @default(OFFLINE)
+  playbackUrl  String?
+  embedUrl     String?
+  startedAt    DateTime?
+  endedAt      DateTime?
+  recordingUrl String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  comments LiveComment[]
+
+  @@index([status, createdAt])
+}
+
+model LiveComment {
+  id           String     @id @default(cuid())
+  liveStreamId String
+  userId       String?
+  name         String
+  body         String
+  hidden       Boolean    @default(false)
+  createdAt    DateTime   @default(now())
+  liveStream   LiveStream @relation(fields: [liveStreamId], references: [id], onDelete: Cascade)
+  user         User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([liveStreamId, createdAt])
+}
+
+model ViewEvent {
+  id           String      @id @default(cuid())
+  userId       String?
+  productionId String?
+  category     String?
+  kind         String      @default("view")
+  createdAt    DateTime    @default(now())
+  user         User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  production   Production? @relation(fields: [productionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([productionId])
+  @@index([kind, createdAt])
+}
+
+model ViewerInterest {
+  id        String   @id @default(cuid())
+  userId    String
+  category  String
+  weight    Int      @default(0)
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, category])
+  @@index([userId, weight])
+}
+
+model ContactMessage {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  body      String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([read, createdAt])
+}
+
+model SiteSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

@@ -1,5 +1,5 @@
 /**
- * GadMediaHouse - safe, idempotent database seed.
+ * Gad Shingiro Portfolio - safe, idempotent database seed.
  * Creates (or updates) the single owner account, the default theme,
  * and the portfolio section scaffold. It never drops or truncates data.
  *
@@ -71,7 +71,7 @@ const PORTFOLIO_SCAFFOLD: Array<{ kind: string; title: string; content: unknown 
     kind: "hero",
     title: "Introduction",
     content: {
-      name: "Ishimwe Fabrice",
+      name: "Gad Shingiro",
       title: "Filmmaker · Photographer · Creative Technologist",
       intro: "Welcome to my professional portfolio. I create documentaries, films, photography and sound that tell honest stories.",
       photo: "",
@@ -106,7 +106,7 @@ const PORTFOLIO_SCAFFOLD: Array<{ kind: string; title: string; content: unknown 
 async function main() {
   const email = (process.env.OWNER_EMAIL || "").trim().toLowerCase();
   const password = process.env.OWNER_PASSWORD || "";
-  const name = process.env.OWNER_NAME || "Ishimwe Fabrice";
+  const name = process.env.OWNER_NAME || "Gad Shingiro";
 
   if (!email || !password) {
     console.warn(
@@ -159,7 +159,19 @@ async function main() {
     await prisma.siteSetting.create({
       data: {
         key: "site",
-        value: { name: "GadMediaHouse", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
+        value: { name: "Gad Shingiro Portfolio", ownerName: "Gad Shingiro", tagline: "Stories worth keeping." },
+      },
+    });
+  } else {
+    const current = siteSetting.value as Record<string, unknown>;
+    await prisma.siteSetting.update({
+      where: { key: "site" },
+      data: {
+        value: {
+          ...current,
+          name: "Gad Shingiro Portfolio",
+          ownerName: "Gad Shingiro",
+        },
       },
     });
   }
@@ -169,9 +181,9 @@ async function main() {
     if (existing === 0) {
       const demo = [
         {
-          slug: "welcome-to-gadmediahouse",
+          slug: "welcome-to-gad-shingiro-portfolio",
           type: "VIDEO" as const,
-          title: "Welcome to GadMediaHouse",
+          title: "Welcome to Gad Shingiro Portfolio",
           description: "A short introduction to the platform and the work published here.",
           category: "Introduction",
           featured: true,

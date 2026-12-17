@@ -26,6 +26,24 @@ export type SiteConfig = {
 };
 
 export const FALLBACK_THEME: ThemeConfig = {
+  navLogo: "/assets/gad-shingiro-portfolio.png",
+  navLogoWidth: 220,
+  navLogoHeight: 58,
+  homepageLogo: "/assets/gad-shingiro-portfolio.png",
+  homepageLogoWidth: 620,
+  homepageLogoHeight: 170,
+  homepageLogoMode: "front",
+  homepageLogoPosition: "center",
+  homepageLogoPositionX: 50,
+  homepageLogoPositionY: 50,
+  homepageLogoOpacity: 1,
+  homepageHeroBackground: "",
+  homepageHeroText: "",
+  homepageHeroTextAlign: "left",
+  homepageHeroBackgroundOpacity: 0.72,
+  homepageHeroImagePosition: "center",
+  homepageHeroImageDisplay: "cover",
+  homepageSpacing: 24,
   mode: "auto",
   bg: "#090A0F",
   sidebarBg: "#0E1017",
@@ -208,7 +226,7 @@ const DEFAULT_CONFIG: SiteConfig = {
   streamingConfigured: false,
   livekitMissing: [],
   maxUploadMb: 51200,
-  site: { name: "GadMediaHouse", ownerName: "Ishimwe Fabrice", tagline: "Stories worth keeping." },
+  site: { name: "Gad Shingiro Portfolio", ownerName: "Gad Shingiro", tagline: "Stories worth keeping." },
   portfolioPublished: false,
 };
 
@@ -781,11 +799,12 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
       <>
         <div className="portfolio-landing">
           <header className="portfolio-topbar" data-pf-button-style={app.theme.buttonStyle}>
-            <Link href="/" className="brand portfolio-brand" aria-label="GadMediaHouse home">
-              <span className="brand-mark">G</span>
-              <span className="brand-text">
-                <strong>GadMediaHouse</strong>
-              </span>
+            <Link href="/" className="brand portfolio-brand" aria-label="Gad Shingiro Portfolio home">
+              {app.theme.navLogo ? (
+                <img className="nav-brand-logo" src={app.theme.navLogo} alt="Gad Shingiro Portfolio" style={{ width: app.theme.navLogoWidth, height: app.theme.navLogoHeight }} />
+              ) : (
+                <><span className="brand-mark">G</span><span className="brand-text"><strong>Gad Shingiro Portfolio</strong></span></>
+              )}
             </Link>
             <div className="portfolio-topbar-actions">
               <button
@@ -838,11 +857,12 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
       <div className={cx("app", collapsed && "sidebar-collapsed")}>
         <aside className={cx("sidebar", mobileOpen && "sidebar-open")} aria-label="Main navigation">
           <div className="sidebar-brand">
-            <Link href="/" className="brand" aria-label="GadMediaHouse home">
-              <span className="brand-mark">G</span>
-              <span className="brand-text">
-                <strong>GadMediaHouse</strong>
-              </span>
+            <Link href="/" className="brand" aria-label="Gad Shingiro Portfolio home">
+              {app.theme.navLogo ? (
+                <img className="nav-brand-logo" src={app.theme.navLogo} alt="Gad Shingiro Portfolio" style={{ width: app.theme.navLogoWidth, height: app.theme.navLogoHeight }} />
+              ) : (
+                <><span className="brand-mark">G</span><span className="brand-text"><strong>Gad Shingiro Portfolio</strong></span></>
+              )}
             </Link>
             <button type="button" className="icon-btn sidebar-close" onClick={() => setMobileOpen(false)} aria-label="Close menu">
               <Icon name="close" />
@@ -895,7 +915,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
             <div className="owner-chip">
               <span className="owner-dot" />
               <div>
-                <strong>{app.config.site.ownerName || "Ishimwe Fabrice"}</strong>
+                <strong>{app.config.site.ownerName || "Gad Shingiro"}</strong>
                 <small>Owner</small>
               </div>
             </div>
@@ -911,7 +931,9 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
               <button type="button" className="icon-btn" onClick={toggleSidebar} aria-label="Toggle sidebar">
                 <Icon name="menu" />
               </button>
-              <Link href="/" className="topbar-logo">GadMediaHouse</Link>
+              <Link href="/" className="topbar-logo">
+                {app.theme.navLogo ? <img className="nav-brand-logo" src={app.theme.navLogo} alt="Gad Shingiro Portfolio" style={{ width: app.theme.navLogoWidth, height: app.theme.navLogoHeight }} /> : "Gad Shingiro Portfolio"}
+              </Link>
             </div>
             <form className="search" onSubmit={submitSearch} role="search">
               <input
@@ -919,7 +941,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search cinema titles, creators, tags…"
-                aria-label="Search GadMediaHouse"
+                aria-label="Search Gad Shingiro Portfolio"
               />
               <button type="submit" aria-label="Search"><Icon name="search" size={18} /></button>
             </form>
@@ -1029,7 +1051,7 @@ function SiteChrome({ toasts, children }: { toasts: Toast[]; children: React.Rea
           <main className={cx("app-main", immersive && "app-main-immersive")}>{children}</main>
           {!immersive && (
             <footer className="site-footer">
-              <span>© {new Date().getFullYear()} GadMediaHouse</span>
+              <span>© {new Date().getFullYear()} Gad Shingiro Portfolio</span>
               <span>Made by Programmer Ishimwe Fabrice</span>
             </footer>
           )}
@@ -1064,7 +1086,7 @@ function MusicDock() {
       </div>
       <div className="music-info">
         <strong>{music.current?.title || "Select a track"}</strong>
-        <small>{music.current?.artist || "GadMediaHouse"}</small>
+        <small>{music.current?.artist || "Gad Shingiro Portfolio"}</small>
       </div>
       <div className="music-controls">
         <button type="button" className="icon-btn" onClick={music.prev} aria-label="Previous track"><Icon name="prev" size={18} /></button>
@@ -1125,7 +1147,7 @@ export function MusicLibraryModal() {
               <span className="music-row-cover">{track.thumbnailUrl ? <img src={track.thumbnailUrl} alt="" /> : <Icon name="music" size={18} />}</span>
               <span className="music-row-text">
                 <strong>{track.title}</strong>
-                <small>{track.artist || "GadMediaHouse"} {track.duration ? `· ${formatTime(track.duration)}` : ""}</small>
+                <small>{track.artist || "Gad Shingiro Portfolio"} {track.duration ? `· ${formatTime(track.duration)}` : ""}</small>
               </span>
               {track.isDefaultTrack && <span className="badge">Default</span>}
               <Icon name={music.current?.id === track.id && music.playing ? "pause" : "play"} size={18} />

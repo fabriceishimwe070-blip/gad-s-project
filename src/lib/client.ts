@@ -94,6 +94,24 @@ export type UserPublic = {
 };
 
 export type ThemeConfig = {
+  navLogo: string;
+  navLogoWidth: number;
+  navLogoHeight: number;
+  homepageLogo: string;
+  homepageLogoWidth: number;
+  homepageLogoHeight: number;
+  homepageLogoMode: "front" | "behind" | "nav";
+  homepageLogoPosition: "left" | "center" | "right";
+  homepageLogoPositionX: number;
+  homepageLogoPositionY: number;
+  homepageLogoOpacity: number;
+  homepageHeroBackground: string;
+  homepageHeroText: string;
+  homepageHeroTextAlign: "left" | "center" | "right";
+  homepageHeroBackgroundOpacity: number;
+  homepageHeroImagePosition: "left" | "center" | "right";
+  homepageHeroImageDisplay: "cover" | "contain";
+  homepageSpacing: number;
   mode: "dark" | "light" | "auto";
   bg: string;
   sidebarBg: string;

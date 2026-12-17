@@ -521,6 +521,55 @@ button-row.center { justify-content: center; }
 .portfolio-topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .portfolio-topbar-actions .btn { padding: 8px 14px; font-size: 0.8rem; }
 .portfolio-main { flex: 1; min-width: 0; width: 100%; }
+.nav-brand-logo {
+  max-width: 100%;
+  max-height: 68px;
+  object-fit: contain;
+  display: block;
+}
+.portfolio-homepage-logo {
+  object-fit: contain;
+  pointer-events: none;
+}
+.portfolio-homepage-logo.front {
+  display: block;
+  margin-bottom: 18px;
+}
+.portfolio-homepage-logo.front.left { margin-right: auto; }
+.portfolio-homepage-logo.front.center { margin-left: auto; margin-right: auto; }
+.portfolio-homepage-logo.front.right { margin-left: auto; }
+.portfolio-homepage-logo.behind {
+  position: absolute;
+  z-index: 0;
+  transform: translate(-50%, -50%);
+  object-fit: contain;
+}
+.portfolio-hero-copy,
+.portfolio-hero-photo { position: relative; z-index: 1; }
+.branding-preview-image {
+  max-width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  display: block;
+  margin: 12px 0;
+}
+.branding-preview-image.nav { max-height: 90px; }
+.branding-live-preview {
+  position: relative;
+  min-height: 260px;
+  border-radius: 14px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  background: linear-gradient(145deg, rgba(20,24,36,.96), rgba(5,7,12,.96));
+  background-size: cover;
+  border: 1px solid var(--border);
+  padding: 24px;
+}
+.branding-live-preview h3 { margin: 12px 0 4px; font-size: 1.35rem; }
+.branding-preview-logo { object-fit: contain; display: block; margin: 0 auto 10px; }
+.branding-preview-backdrop { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); object-fit: contain; }
 @media (max-width: 640px) {
   .portfolio-topbar { padding: 10px 16px; }
   .portfolio-topbar-actions { gap: 6px; }
@@ -3660,6 +3709,12 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
   backdrop-filter: blur(8px);
 }
 .shorts-immersive .short-rail { right: 12px; bottom: 148px; z-index: 6; }
+.shorts-immersive .short.highlight-short .short-rail {
+  top: 50%;
+  right: calc(50% - min(28.125vh, 50vw) - 76px);
+  bottom: auto;
+  transform: translateY(-50%);
+}
 .shorts-immersive .short-rail .action-btn { background: rgba(0, 0, 0, 0.48); border-color: rgba(255, 255, 255, 0.16); color: #fff; }
 .shorts-immersive .short-rail .action-btn:hover { border-color: rgba(255, 255, 255, 0.4); color: #fff; }
 .shorts-immersive .short-info { right: 78px; bottom: 0; z-index: 5; padding: 18px 18px 22px; }
@@ -3962,6 +4017,12 @@ a.stat-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb
   .short-inner { width: 100%; height: 100%; aspect-ratio: auto; }
   .shorts-immersive .short-info { right: 64px; padding: 14px; }
   .shorts-immersive .short-rail { right: 8px; bottom: 136px; }
+  .shorts-immersive .short.highlight-short .short-rail {
+    top: auto;
+    right: 8px;
+    bottom: 136px;
+    transform: none;
+  }
   .ig-grid { gap: 3px; }
   .ig-tabs button, .ig-tab-link { padding: 12px 15px; font-size: 0.65rem; }
   .ig-profile-actions .btn { padding: 7px 11px; }

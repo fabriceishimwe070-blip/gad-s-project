@@ -13,20 +13,20 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.startsWith("http")
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "GadMediaHouse — Stories, documentary videos, The Visual Experience and sound",
-    template: "%s · GadMediaHouse",
+    default: "Gad Shingiro Portfolio — Stories, documentary videos, The Visual Experience and sound",
+    template: "%s · Gad Shingiro Portfolio",
   },
   description:
-    "GadMediaHouse is the creative media and professional portfolio platform of Ishimwe Fabrice: creative videos, documentary videos, Event Highlight, The Visual Experience and a professional portfolio.",
-  applicationName: "GadMediaHouse",
+    "Gad Shingiro Portfolio is the creative media and professional portfolio of Gad Shingiro: creative videos, documentary videos, Event Highlight, The Visual Experience and a professional portfolio.",
+  applicationName: "Gad Shingiro Portfolio",
   authors: [{ name: "Ishimwe Fabrice" }],
   creator: "Ishimwe Fabrice",
-  keywords: ["GadMediaHouse", "Ishimwe Fabrice", "creative videos", "documentary videos", "Event Highlight", "The Visual Experience", "photography", "portfolio", "filmmaking"],
+  keywords: ["Gad Shingiro Portfolio", "Gad Shingiro", "Ishimwe Fabrice", "creative videos", "documentary videos", "Event Highlight", "The Visual Experience", "photography", "portfolio", "filmmaking"],
   openGraph: {
-    title: "GadMediaHouse",
+    title: "Gad Shingiro Portfolio",
     description: "Creative videos, documentary videos, Event Highlight, The Visual Experience and a professional portfolio.",
     type: "website",
-    siteName: "GadMediaHouse",
+    siteName: "Gad Shingiro Portfolio",
   },
   robots: { index: true, follow: true },
 };

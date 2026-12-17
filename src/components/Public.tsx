@@ -376,7 +376,7 @@ export function ProductionCard({ production, autoplay = false, vertical = false 
         <span className="owner-avatar">{production.type === "IMAGE" ? <Icon name="image" size={15} /> : <span>G</span>}</span>
         <div className="card-text">
           <h3>{production.title}</h3>
-          <p className="owner-line">GadMediaHouse</p>
+          <p className="owner-line">Gad Shingiro Portfolio</p>
           <p className="meta-line">
             {fmtCount(production.viewCount)} views · {fmtDate(production.publishedAt)}
             {production.docLength ? ` · ${production.docLength === "LONG" ? "Creative" : "Highlight"}` : ""}
@@ -397,7 +397,7 @@ export function ProductionRow({ item }: { item: Item }) {
       </div>
       <div>
         <strong>{item.title}</strong>
-        <p className="muted small">GadMediaHouse · {fmtCount(item.viewCount)} views</p>
+        <p className="muted small">Gad Shingiro Portfolio · {fmtCount(item.viewCount)} views</p>
         <p className="muted small">{fmtDate(item.publishedAt)}{item.category ? ` · ${item.category}` : ""}</p>
       </div>
     </Link>
@@ -476,7 +476,7 @@ export function HomePage() {
       <div className="home-head">
         <div>
           <h1>Recommended</h1>
-          <p className="muted small">Latest uploads from GadMediaHouse</p>
+          <p className="muted small">Latest uploads from Gad Shingiro Portfolio</p>
         </div>
         <div className="home-sort" role="tablist" aria-label="Sort creative videos">
           {HOME_SORTS.map((option) => (
@@ -599,7 +599,7 @@ export function SearchPage() {
       <header className="page-head">
         <div>
           <span className="eyebrow">Search & discovery</span>
-          <h1>{q ? `Results for “${q}”` : "Search GadMediaHouse"}</h1>
+          <h1>{q ? `Results for “${q}”` : "Search Gad Shingiro Portfolio"}</h1>
         </div>
       </header>
 
@@ -1320,7 +1320,7 @@ export function WatchPage({ id }: { id: string }) {
             <div className="watch-channel">
               <span className="owner-avatar watch-avatar"><span>G</span></span>
               <div className="watch-channel-copy">
-                <strong>GadMediaHouse</strong>
+                <strong>Gad Shingiro Portfolio</strong>
                 <p className="muted small">Ishimwe Fabrice</p>
               </div>
               <div className="watch-channel-actions">
@@ -1411,28 +1411,36 @@ export function WatchPage({ id }: { id: string }) {
 /* Shorts                                                                     */
 /* -------------------------------------------------------------------------- */
 
-function ShortItem({ production, index, active, onActive }: { production: Item; index: number; active: boolean; onActive: (index: number) => void }) {
+function ShortItem({ production, index, active, onActive, scope }: { production: Item; index: number; active: boolean; onActive: (index: number) => void; scope: "ALL" | "HIGHLIGHT" }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const youTubeRef = useRef<HTMLIFrameElement>(null);
   const articleRef = useRef<HTMLElement | null>(null);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(scope !== "HIGHLIGHT");
   const [paused, setPaused] = useState(true);
   const [progress, setProgress] = useState(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const item = production;
-  const tag = (item.category || "GadMediaHouse").replace(/[^a-zA-Z0-9]+/g, "");
+  const tag = (item.category || "Gad Shingiro Portfolio").replace(/[^a-zA-Z0-9]+/g, "");
   const sourceType = item.sourceType;
   const externalId = item.externalId;
   const isYouTube = sourceType === "youtube_embed" || (!sourceType && !!externalId);
   const youTubeId = externalId || (isYouTube && item.mediaUrl ? (item.mediaUrl.match(/(?:embed\/|v=|youtu\.be\/|shorts\/)([a-zA-Z0-9_-]{6,20})/)?.[1] || "") : "");
-  const youTubeEmbed = youTubeId ? `https://www.youtube.com/embed/${encodeURIComponent(youTubeId)}?rel=0&modestbranding=1&playsinline=1&controls=0&autoplay=${active ? 1 : 0}&mute=${muted ? 1 : 0}&loop=1&playlist=${encodeURIComponent(youTubeId)}` : "";
+  const youTubeEmbed = youTubeId ? `https://www.youtube.com/embed/${encodeURIComponent(youTubeId)}?rel=0&modestbranding=1&playsinline=1&controls=${scope === "HIGHLIGHT" ? 1 : 0}&autoplay=${active ? 1 : 0}&mute=${scope === "HIGHLIGHT" ? 0 : 1}&enablejsapi=1&loop=1&playlist=${encodeURIComponent(youTubeId)}` : "";
+
+  const sendYouTubeSoundCommand = (mute: boolean) => {
+    const target = youTubeRef.current?.contentWindow;
+    if (!target) return;
+    if (!mute) target.postMessage(JSON.stringify({ event: "command", func: "setVolume", args: [100] }), "https://www.youtube.com");
+    target.postMessage(JSON.stringify({ event: "command", func: mute ? "mute" : "unMute", args: [] }), "https://www.youtube.com");
+  };
 
   useEffect(() => {
     const video = ref.current;
-    if (!video) return;
-    video.muted = muted;
-  }, [muted]);
+    if (video) video.muted = muted;
+    if (isYouTube) sendYouTubeSoundCommand(muted);
+  }, [muted, isYouTube]);
 
   useEffect(() => {
     const video = ref.current;
@@ -1468,20 +1476,32 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
       setPaused(true);
     }
   };
+  const toggleSound = () => {
+    const video = ref.current;
+    const nextMuted = !muted;
+    setMuted(nextMuted);
+    if (!video || nextMuted) return;
+    video.muted = false;
+    if (video.paused) {
+      void video.play().then(() => setPaused(false)).catch(() => setPaused(true));
+    }
+  };
 
   return (
-    <article className={cx("short", active && "active")} ref={articleRef} aria-label={item.title}>
+    <article className={cx("short", active && "active", scope === "HIGHLIGHT" && "highlight-short")} ref={articleRef} aria-label={item.title}>
       <div className="short-inner">
         {isYouTube && youTubeEmbed ? (
           <div className="short-embed" style={{ position: "absolute", inset: 0, background: "#000" }}>
             {active ? (
               <iframe
+                ref={youTubeRef}
                 src={youTubeEmbed}
                 title={item.title}
                 style={{ width: "100%", height: "100%", border: 0 }}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
                 referrerPolicy="strict-origin-when-cross-origin"
+                onLoad={() => sendYouTubeSoundCommand(muted)}
               />
             ) : item.thumbnailUrl ? (
               <img src={item.thumbnailUrl} alt={item.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
@@ -1520,26 +1540,14 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
 
         <div className="short-top">
           <span className="short-index">{index + 1}</span>
-          {!isYouTube ? (
-            <button type="button" className="short-sound" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute" : "Mute"}>
-              <Icon name={muted ? "close" : "play"} size={17} />
-              {muted ? "Sound off" : "Sound on"}
-            </button>
-          ) : <span className="short-sound">YouTube</span>}
-        </div>
-
-        <div className="short-rail">
-          <LikeButton production={item} />
-          <button type="button" className="action-btn" onClick={() => setCommentsOpen(true)} aria-label="Comments">
-            <Icon name="comment" size={18} /><span>{fmtCount(item.commentCount)}</span>
+          <button type="button" className="short-sound" onClick={toggleSound} aria-label={muted ? "Turn sound on" : "Turn sound off"} aria-pressed={!muted}>
+            <Icon name={muted ? "close" : "play"} size={17} />
+            {muted ? "Sound off" : "Sound on"}
           </button>
-          <ShareButton production={item} label={false} />
-          {item.downloadAllowed && !isYouTube && <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)} aria-label="Download"><Icon name="download" size={18} /></button>}
-          <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)} aria-label="Information"><Icon name="image" size={18} /></button>
         </div>
 
         <div className="short-info">
-          <span className="short-owner"><span className="owner-avatar"><span>G</span></span> GadMediaHouse</span>
+          <span className="short-owner"><span className="owner-avatar"><span>G</span></span> Gad Shingiro Portfolio</span>
           <h2>{item.title}</h2>
           <p>{item.description || item.category}</p>
           <div className="short-tags">
@@ -1558,6 +1566,16 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
         )}
 
         {!isYouTube && <div className="short-progress" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} /></div>}
+      </div>
+
+      <div className="short-rail">
+        <LikeButton production={item} />
+        <button type="button" className="action-btn" onClick={() => setCommentsOpen(true)} aria-label="Comments">
+          <Icon name="comment" size={18} /><span>{fmtCount(item.commentCount)}</span>
+        </button>
+        <ShareButton production={item} label={false} />
+        {item.downloadAllowed && !isYouTube && <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)} aria-label="Download"><Icon name="download" size={18} /></button>}
+        <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)} aria-label="Information"><Icon name="image" size={18} /></button>
       </div>
 
       {commentsOpen && (
@@ -1592,7 +1610,7 @@ function ShortsFeed({ scope, title }: { scope: "ALL" | "HIGHLIGHT"; title: strin
 
       <div className="shorts-feed" role="feed" aria-label={title}>
         {items.map((item, index) => (
-          <ShortItem key={item.id} production={item} index={index} active={index === active} onActive={activate} />
+          <ShortItem key={item.id} production={item} index={index} active={index === active} onActive={activate} scope={scope} />
         ))}
         <div ref={sentinel} className="shorts-sentinel">
           {loading && <Loading label="Loading highlights…" />}
@@ -1649,10 +1667,8 @@ export function GalleryPage() {
   const items = collection === "ALL" ? scoped : scoped.filter((item) => photoCollection(item) === collection);
   const open = openIndex !== null ? items[openIndex] : null;
   const openAt = (item: Item) => setOpenIndex(items.findIndex((entry) => entry.id === item.id));
-  const handle = ((config.site.name || "GadMediaHouse").toLowerCase().replace(/[^a-z0-9]+/g, "") || "gadmediahouse");
+  const handle = ((config.site.name || "Gad Shingiro Portfolio").toLowerCase().replace(/[^a-z0-9]+/g, "") || "gadshingiroportfolio");
   const avatar = all.find((item) => item.thumbnailUrl)?.thumbnailUrl || all.find((item) => item.mediaUrl)?.mediaUrl || "";
-  const posts = feed.total || all.length;
-
   useEffect(() => {
     if (openIndex === null) return;
     const onKey = (event: KeyboardEvent) => {
@@ -1690,32 +1706,6 @@ export function GalleryPage() {
 
   return (
     <div className="page gallery-page">
-      <header className="ig-profile">
-        <div className="ig-avatar">
-          {avatar ? <img src={avatar} alt="" /> : <span>{(config.site.name || "G").slice(0, 1).toUpperCase()}</span>}
-        </div>
-        <div className="ig-profile-body">
-          <div className="ig-profile-row">
-            <h1>{handle}</h1>
-            <div className="ig-profile-actions">
-              {user?.role === "OWNER" && (
-                <>
-                  <Link href="/settings" className="btn small">Edit profile</Link>
-                  <Link href="/studio/upload" className="btn small btn-neon"><Icon name="upload" size={15} /> New post</Link>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="ig-stats">
-            <span><strong>{posts}</strong> posts</span>
-            <span><strong>{PHOTO_COLLECTIONS.length}</strong> collections</span>
-            <span><strong>{tagged.length}</strong> tagged</span>
-          </div>
-          <p className="ig-name">{config.site.ownerName || "Ishimwe Fabrice"}</p>
-          <p className="ig-bio">{config.site.tagline || "GadMediaHouse"}</p>
-        </div>
-      </header>
-
       <nav className="ig-tabs" aria-label="The Visual Experience sections">
         <button type="button" className={cx(tab === "posts" && "active")} aria-selected={tab === "posts"} onClick={() => { setTab("posts"); setOpenIndex(null); }}>
           <Icon name="image" size={16} /> Posts
