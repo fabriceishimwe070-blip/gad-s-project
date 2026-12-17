@@ -28,6 +28,7 @@ import {
   storageMode,
   uploadLimitMb,
   validateFile,
+  validateMeta,
   uniqueSlug,
   clampInt,
   normalizeTheme,
@@ -52,6 +53,9 @@ import {
   sha256,
   type SessionUser,
 } from "@/lib/auth";
+
+import { r2Enabled, r2Key, r2PresignPut, r2CreateMultipart, r2SignPart, r2CompleteMultipart, r2AbortMultipart } from "@/lib/r2";
+import { isRecognizedVideoUrl, pickYouTubeId, resolveVideoUrl, youtubeEmbedUrl } from "@/lib/videoUrl";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -85,6 +89,35 @@ async function readJson<T = Record<string, unknown>>(request: Request): Promise<
 
 function str(value: unknown, max = 5000): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+/** Strip control characters before storing user-authored text; React escapes the rest. */
+function cleanText(value: unknown, max = 5000): string {
+  return str(value, max).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim();
+}
+
+const R2_SINGLE_PUT_LIMIT = 5 * 1024 * 1024 * 1024; // 5 GB per presigned PUT
+const R2_MULTIPART_LIMIT = 5 * 1024 * 1024 * 1024 * 1024; // 5 TB per object
+
+function requireR2Configured(): void {
+  if (r2Enabled()) return;
+  fail("Cloudflare R2 is not configured. Set CLOUDFLARE_ACCOUNT_ID (or R2_ENDPOINT), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME and R2_PUBLIC_URL.", 503);
+}
+
+function r2UploadRequest(body: Record<string, unknown>, limitBytes: number) {
+  const kind = String(body.kind || "video").toLowerCase();
+  if (!["video", "image", "audio", "document"].includes(kind)) fail("Invalid upload type.");
+  const name = str(body.name, 200) || "upload";
+  const type = str(body.type, 200) || "application/octet-stream";
+  const problem = validateMeta(name, type, kind as "video");
+  if (problem) fail(problem);
+  if (body.size !== undefined) {
+    const size = Number(body.size);
+    if (!Number.isFinite(size) || size <= 0) fail("Invalid file size.");
+    if (size > limitBytes) fail(`This file exceeds the ${Math.floor(limitBytes / 1024 ** 3)} GB provider upload limit.`);
+  }
+  const folder = kind === "document" ? "documents" : `${kind}s`;
+  return { kind, name, type, folder, key: r2Key(folder, name) };
 }
 
 async function releaseScheduled() {
@@ -368,20 +401,28 @@ async function portfolioData(user: SessionUser | null) {
 }
 
 async function blobUpload(request: NextRequest, owner: SessionUser) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) fail("Object storage is not configured (BLOB_READ_WRITE_TOKEN missing).", 503);
+  if (!process.env.BLOB_READ_WRITE_TOKEN) fail("Vercel Blob storage is not configured (BLOB_READ_WRITE_TOKEN missing). Add BLOB_READ_WRITE_TOKEN or use Cloudflare R2.", 503);
   const body = (await request.json()) as HandleUploadBody;
-  const result = await handleUpload({
-    body,
-    request,
-    onBeforeGenerateToken: async () => ({
-      allowedContentTypes: ["video/*", "image/*", "audio/*", "application/pdf"],
-      // 100 GB per file with multipart upload. Vercel Blob supports up to 5 TB.
-      maximumSizeInBytes: 100 * 1024 * 1024 * 1024,
-      addRandomSuffix: true,
-      tokenPayload: JSON.stringify({ userId: owner.id }),
-    }),
-  });
-  return json(result);
+  try {
+    const result = await handleUpload({
+      body,
+      request,
+      onBeforeGenerateToken: async () => ({
+        allowedContentTypes: ["video/*", "image/*", "audio/*", "application/pdf"],
+        // 100 GB per file with multipart upload. Vercel Blob supports up to 5 TB.
+        maximumSizeInBytes: 100 * 1024 * 1024 * 1024,
+        addRandomSuffix: true,
+        tokenPayload: JSON.stringify({ userId: owner.id }),
+      }),
+    });
+    return json(result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || "");
+    if (/suspended|disabled|unauthorized|forbidden|token|store/i.test(message)) {
+      fail("Vercel Blob storage is unavailable (the store may be suspended or the token is invalid). Existing Blob media is preserved; fix the Blob store/token or use Cloudflare R2.", 503);
+    }
+    fail(message || "Blob upload could not be started.", 500);
+  }
 }
 
 /* ----------------------- local disk media (dev / self-host) ----------------------- */
@@ -483,6 +524,12 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       unread,
       config: {
         storage: storageMode(),
+        r2Enabled: r2Enabled(),
+        storageProviders: {
+          vercelBlob: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
+          cloudflareR2: r2Enabled(),
+          local: !process.env.VERCEL && !process.env.BLOB_READ_WRITE_TOKEN,
+        },
         streamingConfigured: false,
         livekitMissing: [],
         maxUploadMb: uploadLimitMb(),
@@ -813,8 +860,9 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     const body = await readJson<{ productionId?: string; note?: string }>(request);
     const productionId = str(body.productionId, 40);
     const email = viewer.email;
-    const production = await prisma.production.findUnique({ where: { id: productionId }, select: { id: true, title: true, downloadAllowed: true, status: true } });
+    const production = await prisma.production.findUnique({ where: { id: productionId }, select: { id: true, title: true, downloadAllowed: true, status: true, sourceType: true } });
     if (!production || production.status !== "PUBLISHED") fail("Production not found.", 404);
+    if (production.sourceType === "youtube_embed") fail("Downloads are not available for YouTube embeds.", 403);
     if (!production.downloadAllowed) fail("The owner has not enabled downloads for this production.", 403);
     const existing = await prisma.downloadRequest.findFirst({
       where: { productionId, userId: viewer.id, status: { in: ["PENDING", "APPROVED"] } },
@@ -872,6 +920,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     if (!id || !decision) fail("Choose approve or reject.");
     const existing = await prisma.downloadRequest.findUnique({ where: { id }, include: { production: true } });
     if (!existing) fail("Request not found.", 404);
+    if (decision === "APPROVED" && (existing.production as { sourceType?: string | null }).sourceType === "youtube_embed") fail("Downloads are not available for YouTube embeds.", 403);
     if (decision === "APPROVED") {
       const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
       const token = createDownloadLinkToken(existing.id, expiresAt);
@@ -1119,11 +1168,29 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     const body = await readJson<Record<string, unknown>>(request);
     const type = String(body.type || "") as "VIDEO" | "HIGHLIGHT" | "DOCUMENTARY" | "AUDIO" | "IMAGE";
     if (!["VIDEO", "HIGHLIGHT", "DOCUMENTARY", "AUDIO", "IMAGE"].includes(type)) fail("Choose a valid production type.");
-    const title = str(body.title, 160);
+    const title = cleanText(body.title, 160);
     if (title.length < 2) fail("A title is required.");
-    const mediaUrl = str(body.mediaUrl, 1200) || null;
+    let mediaUrl = str(body.mediaUrl, 1200) || null;
     const thumbnailUrl = str(body.thumbnailUrl, 1200) || null;
-    if (["VIDEO", "HIGHLIGHT", "DOCUMENTARY", "AUDIO"].includes(type) && !mediaUrl) fail("Upload the media file before saving.");
+    const sourceTypeRaw = str(body.sourceType, 40).toLowerCase();
+    let sourceUrl = str(body.sourceUrl, 1200) || null;
+    const externalId = str(body.externalId, 120) || null;
+    const allowedSourceTypes = new Set(["upload", "vercel_blob", "cloudflare_r2", "youtube_embed", "direct_url"]);
+    const sourceType = allowedSourceTypes.has(sourceTypeRaw) ? sourceTypeRaw : (sourceUrl ? "direct_url" : "upload");
+    if (sourceType === "youtube_embed") {
+      if (!externalId) fail("A valid YouTube video ID is required.");
+      if (!/^[a-zA-Z0-9_-]{6,20}$/.test(externalId)) fail("Invalid YouTube video ID.");
+      // Store the canonical, official URLs rather than trusting arbitrary input.
+      sourceUrl = `https://www.youtube.com/watch?v=${externalId}`;
+      mediaUrl = youtubeEmbedUrl(externalId);
+    }
+    if (sourceType === "direct_url") {
+      const candidate = sourceUrl || mediaUrl || "";
+      if (!isRecognizedVideoUrl(candidate)) fail("A valid direct .mp4/.webm video URL is required.");
+      sourceUrl = sourceUrl || candidate;
+      mediaUrl = mediaUrl || candidate;
+    }
+    if (["VIDEO", "HIGHLIGHT", "DOCUMENTARY", "AUDIO"].includes(type) && !mediaUrl && sourceType !== "youtube_embed") fail("Upload the media file before saving.");
     if (type === "IMAGE" && !mediaUrl) fail("Upload the image before saving.");
     const status = ["DRAFT", "PUBLISHED", "SCHEDULED", "ARCHIVED"].includes(String(body.status)) ? (String(body.status) as "DRAFT" | "PUBLISHED" | "SCHEDULED" | "ARCHIVED") : "DRAFT";
     const slug = await uniqueSlug(title);
@@ -1132,19 +1199,22 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
         slug,
         type,
         title,
-        description: str(body.description, 20000),
-        category: str(body.category, 120) || "General",
+        description: cleanText(body.description, 20000),
+        category: cleanText(body.category, 120) || "General",
         thumbnailUrl,
         mediaUrl,
         storageKey: str(body.storageKey, 600) || null,
+        sourceType,
+        sourceUrl,
+        externalId,
         artist: str(body.artist, 160) || null,
         captionsUrl: str(body.captionsUrl, 1200) || null,
         duration: body.duration ? clampInt(body.duration, 0, 0, 60 * 60 * 24) : null,
         status,
-        processing: mediaUrl ? "READY" : "PENDING",
+        processing: mediaUrl || sourceType === "youtube_embed" ? "READY" : "PENDING",
         publishedAt: status === "PUBLISHED" ? new Date() : null,
         scheduledAt: body.scheduledAt ? new Date(String(body.scheduledAt)) : null,
-        downloadAllowed: Boolean(body.downloadAllowed),
+        downloadAllowed: sourceType === "youtube_embed" ? false : Boolean(body.downloadAllowed),
         featured: Boolean(body.featured),
         inMusicLibrary: type === "AUDIO" && Boolean(body.inMusicLibrary),
         isDefaultTrack: type === "AUDIO" && Boolean(body.isDefaultTrack),
@@ -1172,12 +1242,40 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     const status = ["DRAFT", "PUBLISHED", "SCHEDULED", "ARCHIVED"].includes(String(body.status))
       ? (String(body.status) as "DRAFT" | "PUBLISHED" | "SCHEDULED" | "ARCHIVED")
       : existing.status;
+    const nextSourceType = typeof body.sourceType === "string" ? str(body.sourceType, 40).toLowerCase() : undefined;
+    const allowedSourceTypes = new Set(["upload", "vercel_blob", "cloudflare_r2", "youtube_embed", "direct_url"]);
+    if (nextSourceType && !allowedSourceTypes.has(nextSourceType)) fail("Invalid source type.");
+    const effectiveSourceType = nextSourceType || (existing as { sourceType?: string | null }).sourceType || "upload";
+    let externalIdValue = typeof body.externalId === "string" ? str(body.externalId, 120) || null : (existing as { externalId?: string | null }).externalId || null;
+    let mediaUrlValue = typeof body.mediaUrl === "string" ? str(body.mediaUrl, 1200) || null : existing.mediaUrl;
+    let sourceUrlValue = typeof body.sourceUrl === "string" ? str(body.sourceUrl, 1200) || null : (existing as { sourceUrl?: string | null }).sourceUrl || null;
+    if (effectiveSourceType === "youtube_embed") {
+      const idFrom = (value: string | null) => {
+        if (!value) return null;
+        try { return pickYouTubeId(new URL(value)); } catch { return null; }
+      };
+      const videoId = externalIdValue || idFrom(sourceUrlValue) || idFrom(mediaUrlValue) || "";
+      if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) fail("A valid YouTube video ID is required.");
+      externalIdValue = videoId;
+      sourceUrlValue = `https://www.youtube.com/watch?v=${videoId}`;
+      mediaUrlValue = youtubeEmbedUrl(videoId);
+    }
+    if (effectiveSourceType === "direct_url") {
+      const candidate = sourceUrlValue || mediaUrlValue || "";
+      if (!isRecognizedVideoUrl(candidate)) fail("A valid direct .mp4/.webm video URL is required.");
+      sourceUrlValue = candidate;
+      mediaUrlValue = mediaUrlValue || candidate;
+    }
     const data: Prisma.ProductionUpdateInput = {
-      ...(typeof body.title === "string" ? { title: str(body.title, 160) } : {}),
-      ...(typeof body.description === "string" ? { description: str(body.description, 20000) } : {}),
-      ...(typeof body.category === "string" ? { category: str(body.category, 120) || "General" } : {}),
+      ...(typeof body.title === "string" ? { title: cleanText(body.title, 160) } : {}),
+      ...(typeof body.description === "string" ? { description: cleanText(body.description, 20000) } : {}),
+      ...(typeof body.category === "string" ? { category: cleanText(body.category, 120) || "General" } : {}),
       ...(typeof body.thumbnailUrl === "string" ? { thumbnailUrl: str(body.thumbnailUrl, 1200) || null } : {}),
-      ...(typeof body.mediaUrl === "string" ? { mediaUrl: str(body.mediaUrl, 1200) || null } : {}),
+      ...(typeof body.mediaUrl === "string" || effectiveSourceType === "youtube_embed" ? { mediaUrl: mediaUrlValue } : {}),
+      ...(typeof body.storageKey === "string" ? { storageKey: str(body.storageKey, 600) || null } : {}),
+      ...(nextSourceType ? { sourceType: nextSourceType } : {}),
+      ...(typeof body.sourceUrl === "string" || effectiveSourceType === "youtube_embed" ? { sourceUrl: sourceUrlValue } : {}),
+      ...(typeof body.externalId === "string" || effectiveSourceType === "youtube_embed" ? { externalId: externalIdValue } : {}),
       ...(typeof body.artist === "string" ? { artist: str(body.artist, 160) || null } : {}),
       ...(typeof body.captionsUrl === "string" ? { captionsUrl: str(body.captionsUrl, 1200) || null } : {}),
       ...(body.duration !== undefined ? { duration: body.duration ? clampInt(body.duration, 0, 0, 60 * 60 * 24) : null } : {}),
@@ -1191,8 +1289,9 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       ...(typeof body.docLength === "string" ? { docLength: body.docLength === "LONG" ? "LONG" : "SHORT" } : {}),
       ...(typeof body.collection === "string" ? { collection: str(body.collection, 120) || null } : {}),
       ...(typeof body.sortOrder === "number" ? { sortOrder: clampInt(body.sortOrder, 0, 0, 500) } : {}),
-      processing: body.mediaUrl || existing.mediaUrl ? "READY" : existing.processing,
+      processing: mediaUrlValue || effectiveSourceType === "youtube_embed" ? "READY" : existing.processing,
     };
+    if (effectiveSourceType === "youtube_embed") data.downloadAllowed = false;
     const parts = Array.isArray(body.parts) ? body.parts : null;
     const chapters = Array.isArray(body.chapters) ? body.chapters : null;
     const updated = await prisma.$transaction(async (tx) => {
@@ -1253,6 +1352,99 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === "string").slice(0, 200) : [];
     await prisma.$transaction(ids.map((id, index) => prisma.production.update({ where: { id }, data: { sortOrder: index } })));
     return json({ ok: true });
+  }
+
+  /* ------------------------------- video URL ------------------------------- */
+  if (method === "POST" && route === "video-url/resolve") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    const body = await readJson<{ url?: string }>(request);
+    try {
+      const resolved = await resolveVideoUrl(str(body.url, 1200));
+      return json({ resolved });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Could not validate this video URL.", 400);
+    }
+  }
+
+  /* ------------------------------- R2 uploads ------------------------------ */
+  if (method === "POST" && route === "r2/presign") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    requireR2Configured();
+    const body = await readJson<Record<string, unknown>>(request);
+    const { key, type } = r2UploadRequest(body, R2_SINGLE_PUT_LIMIT);
+    try {
+      return json({ ...(await r2PresignPut(key, type)), provider: "cloudflare_r2" });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Could not create an R2 upload URL.", 500);
+    }
+  }
+
+  if (method === "POST" && route === "r2/multipart/create") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    requireR2Configured();
+    const body = await readJson<Record<string, unknown>>(request);
+    const { key, type } = r2UploadRequest(body, R2_MULTIPART_LIMIT);
+    try {
+      return json({ ...(await r2CreateMultipart(key, type)), provider: "cloudflare_r2" });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Could not start the R2 multipart upload.", 500);
+    }
+  }
+
+  if (method === "POST" && route === "r2/multipart/sign") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    requireR2Configured();
+    const body = await readJson<{ key?: string; uploadId?: string; partNumber?: number }>(request);
+    const key = str(body.key, 800);
+    const uploadId = str(body.uploadId, 400);
+    const partNumber = Number(body.partNumber);
+    if (!key || !uploadId || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) fail("Invalid multipart upload parameters.");
+    try {
+      return json({ url: await r2SignPart(key, uploadId, partNumber), partNumber });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Could not sign the R2 upload part.", 500);
+    }
+  }
+
+  if (method === "POST" && route === "r2/multipart/complete") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    requireR2Configured();
+    const body = await readJson<{ key?: string; uploadId?: string; parts?: Array<{ ETag?: string; PartNumber?: number }> }>(request);
+    const key = str(body.key, 800);
+    const uploadId = str(body.uploadId, 400);
+    const parts = Array.isArray(body.parts) ? body.parts : [];
+    if (!key || !uploadId || parts.length === 0) fail("Missing multipart completion data.");
+    const normalized = parts.map((part) => ({ ETag: String(part.ETag || ""), PartNumber: Number(part.PartNumber) }))
+      .filter((part) => part.ETag && Number.isInteger(part.PartNumber) && part.PartNumber > 0);
+    if (normalized.length === 0) fail("No valid upload parts were provided.");
+    try {
+      const result = await r2CompleteMultipart(key, uploadId, normalized);
+      await logActivity("upload.saved", "R2: " + key, owner);
+      return json({ ...result, provider: "cloudflare_r2" });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Could not complete the R2 upload.", 500);
+    }
+  }
+
+  if (method === "POST" && route === "r2/multipart/abort") {
+    const owner = await requireOwner();
+    if (!owner) fail("Owner access required.", 403);
+    requireR2Configured();
+    const body = await readJson<{ key?: string; uploadId?: string }>(request);
+    const key = str(body.key, 800);
+    const uploadId = str(body.uploadId, 400);
+    if (!key || !uploadId) fail("Missing multipart upload identifiers.");
+    try {
+      await r2AbortMultipart(key, uploadId);
+      return json({ ok: true });
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Could not abort the R2 upload.", 500);
+    }
   }
 
   /* --------------------------------- uploads ------------------------------- */

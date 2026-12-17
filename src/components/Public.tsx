@@ -940,6 +940,13 @@ function VideoPlayer({ production }: { production: Detail }) {
   const current = parts[partIndex];
   const src = current?.mediaUrl || production.mediaUrl || "";
   const poster = current?.thumbnailUrl || production.thumbnailUrl || undefined;
+  const sourceType = (production as { sourceType?: string | null }).sourceType;
+  const externalId = (production as { externalId?: string | null }).externalId;
+  const sourceUrl = (production as { sourceUrl?: string | null }).sourceUrl;
+  const isYouTube = sourceType === "youtube_embed" || (!sourceType && !!externalId);
+  const youTubeId = externalId || (isYouTube && src ? (src.match(/(?:embed\/|v=|youtu\.be\/|shorts\/)([a-zA-Z0-9_-]{6,20})/)?.[1] || "") : "");
+  const youTubeEmbed = youTubeId ? `https://www.youtube.com/embed/${encodeURIComponent(youTubeId)}?rel=0&modestbranding=1&playsinline=1` : "";
+  const isDirectUrl = sourceType === "direct_url";
 
   const trackView = () => {
     if (tracked.current) return;
@@ -999,6 +1006,7 @@ function VideoPlayer({ production }: { production: Detail }) {
   };
 
   useEffect(() => {
+    if (isYouTube) return; // the YouTube iframe owns keyboard controls
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -1047,7 +1055,43 @@ function VideoPlayer({ production }: { production: Detail }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [togglePlay, toggleMute, toggleFullscreen, togglePip]);
+  }, [togglePlay, toggleMute, toggleFullscreen, togglePip, isYouTube]);
+
+  // YouTube views are counted by YouTube; only HTML5 playback triggers our view event.
+
+  if (isYouTube) {
+    return (
+      <div className="player-wrap" tabIndex={0} aria-label="YouTube video player">
+        <div className="player" ref={playerRef} style={{ background: "#000" }}>
+          {youTubeEmbed ? (
+            <div className="youtube-embed-frame" style={{ position: "relative", width: "100%", paddingTop: "56.25%" }}>
+              <iframe
+                src={youTubeEmbed}
+                title={production.title}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            </div>
+          ) : (
+            <div className="player-placeholder">
+              <Icon name="video" size={36} />
+              <p>This YouTube video cannot be embedded here.</p>
+              {sourceUrl && <a className="btn" href={sourceUrl} target="_blank" rel="noreferrer noopener">Open on YouTube</a>}
+            </div>
+          )}
+        </div>
+        <div className="player-tools">
+          <div className="player-tools-left">
+            <span className="pill ok">YouTube</span>
+            <span className="muted small">Played with the official YouTube player. Availability follows YouTube rules.</span>
+          </div>
+          {sourceUrl && <a className="action-btn" href={sourceUrl} target="_blank" rel="noreferrer noopener">Open on YouTube</a>}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="player-wrap" tabIndex={0} aria-label="Video player">
@@ -1065,7 +1109,7 @@ function VideoPlayer({ production }: { production: Detail }) {
             onWaiting={() => setBuffering(true)}
             onPlaying={() => setBuffering(false)}
             onCanPlay={() => setBuffering(false)}
-            onError={() => setBuffering(false)}
+            onError={() => { setBuffering(false); if (isDirectUrl) toast("This video URL could not be played. It may be blocked, unsupported, or unavailable.", "error"); }}
             onVolumeChange={(event) => setMuted(event.currentTarget.muted)}
             onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
             onLoadedMetadata={(event) => {
@@ -1104,6 +1148,7 @@ function VideoPlayer({ production }: { production: Detail }) {
           <button type="button" className="action-btn" onClick={() => void toggleFullscreen()} aria-label="Full screen">
             <Icon name="eye" size={16} /> Full screen
           </button>
+          {isDirectUrl && <span className="pill">External URL</span>}
           {parts.length > 1 && (
             <label className="inline-field">
               <span>Part</span>
@@ -1261,7 +1306,10 @@ export function WatchPage({ id }: { id: string }) {
               <div className="watch-actions">
                 <LikeButton production={production as Item} initialLiked={data.liked} />
                 <ShareButton production={production as Item} />
-                {production.downloadAllowed && (
+                {(production as Item).sourceType === "youtube_embed" && <span className="pill ok">YouTube</span>}
+                {(production as Item).sourceType === "direct_url" && <span className="pill">External URL</span>}
+                {(production as Item).sourceType === "cloudflare_r2" && <span className="pill">R2</span>}
+                {production.downloadAllowed && (production as Item).sourceType !== "youtube_embed" && (
                   <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)}><Icon name="download" size={18} /> Download</button>
                 )}
                 <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)}><Icon name="image" size={18} /> Info</button>
@@ -1347,7 +1395,8 @@ export function WatchPage({ id }: { id: string }) {
             <div><dt>Duration</dt><dd>{fmtDuration(production.duration) || "Not set"}</dd></div>
             <div><dt>Views</dt><dd>{production.viewCount}</dd></div>
             <div><dt>Likes</dt><dd>{production.likeCount}</dd></div>
-            <div><dt>Downloads</dt><dd>{production.downloadAllowed ? "By owner approval" : "Disabled"}</dd></div>
+            <div><dt>Downloads</dt><dd>{(production as Item).sourceType === "youtube_embed" ? "Unavailable (YouTube)" : production.downloadAllowed ? "By owner approval" : "Disabled"}</dd></div>
+            <div><dt>Source</dt><dd>{(production as Item).sourceType || "upload"}</dd></div>
             <div><dt>Parts</dt><dd>{production.parts.length}</dd></div>
             <div><dt>Chapters</dt><dd>{production.chapters.length}</dd></div>
           </dl>
@@ -1373,6 +1422,11 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
   const [infoOpen, setInfoOpen] = useState(false);
   const item = production;
   const tag = (item.category || "GadMediaHouse").replace(/[^a-zA-Z0-9]+/g, "");
+  const sourceType = item.sourceType;
+  const externalId = item.externalId;
+  const isYouTube = sourceType === "youtube_embed" || (!sourceType && !!externalId);
+  const youTubeId = externalId || (isYouTube && item.mediaUrl ? (item.mediaUrl.match(/(?:embed\/|v=|youtu\.be\/|shorts\/)([a-zA-Z0-9_-]{6,20})/)?.[1] || "") : "");
+  const youTubeEmbed = youTubeId ? `https://www.youtube.com/embed/${encodeURIComponent(youTubeId)}?rel=0&modestbranding=1&playsinline=1&controls=0&autoplay=${active ? 1 : 0}&mute=${muted ? 1 : 0}&loop=1&playlist=${encodeURIComponent(youTubeId)}` : "";
 
   useEffect(() => {
     const video = ref.current;
@@ -1382,7 +1436,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
 
   useEffect(() => {
     const video = ref.current;
-    if (!video) return;
+    if (!video || isYouTube) return;
     if (active) {
       video.currentTime = 0;
       video.preload = "auto";
@@ -1391,7 +1445,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
     } else {
       video.pause();
     }
-  }, [active]);
+  }, [active, isYouTube]);
 
   useEffect(() => {
     const element = articleRef.current;
@@ -1406,7 +1460,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
 
   const togglePlay = () => {
     const video = ref.current;
-    if (!video) return;
+    if (!video || isYouTube) return;
     if (video.paused) {
       void video.play().then(() => setPaused(false)).catch(() => undefined);
     } else {
@@ -1418,7 +1472,24 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
   return (
     <article className={cx("short", active && "active")} ref={articleRef} aria-label={item.title}>
       <div className="short-inner">
-        {item.mediaUrl ? (
+        {isYouTube && youTubeEmbed ? (
+          <div className="short-embed" style={{ position: "absolute", inset: 0, background: "#000" }}>
+            {active ? (
+              <iframe
+                src={youTubeEmbed}
+                title={item.title}
+                style={{ width: "100%", height: "100%", border: 0 }}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            ) : item.thumbnailUrl ? (
+              <img src={item.thumbnailUrl} alt={item.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            ) : (
+              <div className="short-placeholder"><Icon name="highlights" size={40} /><p>YouTube Short</p></div>
+            )}
+          </div>
+        ) : item.mediaUrl ? (
           <video
             ref={ref}
             src={item.mediaUrl}
@@ -1441,7 +1512,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
 
         <div className="short-shade" />
 
-        {paused && active && (
+        {paused && active && !isYouTube && (
           <button type="button" className="short-play" onClick={togglePlay} aria-label="Play short">
             <Icon name="play" size={30} />
           </button>
@@ -1449,10 +1520,12 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
 
         <div className="short-top">
           <span className="short-index">{index + 1}</span>
-          <button type="button" className="short-sound" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute" : "Mute"}>
-            <Icon name={muted ? "close" : "play"} size={17} />
-            {muted ? "Sound off" : "Sound on"}
-          </button>
+          {!isYouTube ? (
+            <button type="button" className="short-sound" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute" : "Mute"}>
+              <Icon name={muted ? "close" : "play"} size={17} />
+              {muted ? "Sound off" : "Sound on"}
+            </button>
+          ) : <span className="short-sound">YouTube</span>}
         </div>
 
         <div className="short-rail">
@@ -1461,7 +1534,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
             <Icon name="comment" size={18} /><span>{fmtCount(item.commentCount)}</span>
           </button>
           <ShareButton production={item} label={false} />
-          {item.downloadAllowed && <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)} aria-label="Download"><Icon name="download" size={18} /></button>}
+          {item.downloadAllowed && !isYouTube && <button type="button" className="action-btn" onClick={() => setDownloadOpen(true)} aria-label="Download"><Icon name="download" size={18} /></button>}
           <button type="button" className="action-btn" onClick={() => setInfoOpen((value) => !value)} aria-label="Information"><Icon name="image" size={18} /></button>
         </div>
 
@@ -1484,7 +1557,7 @@ function ShortItem({ production, index, active, onActive }: { production: Item; 
           </div>
         )}
 
-        <div className="short-progress" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} /></div>
+        {!isYouTube && <div className="short-progress" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} /></div>}
       </div>
 
       {commentsOpen && (

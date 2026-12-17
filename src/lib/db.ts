@@ -322,7 +322,7 @@ export function validateFile(file: File, kind: keyof typeof MIME_GROUPS): string
   return null;
 }
 
-function validateMeta(name: string, type: string, kind: keyof typeof MIME_GROUPS): string | null {
+export function validateMeta(name: string, type: string, kind: keyof typeof MIME_GROUPS): string | null {
   const patterns = MIME_GROUPS[kind] || [];
   const mime = resolvedMime(name, type);
   if (unsafeType(mime) || !patterns.some((re) => re.test(mime))) return `Unsupported file type: ${mime || "unknown"}.`;
@@ -603,6 +603,10 @@ export const CARD_SELECT = {
   category: true,
   thumbnailUrl: true,
   mediaUrl: true,
+  storageKey: true,
+  sourceType: true,
+  sourceUrl: true,
+  externalId: true,
   duration: true,
   publishedAt: true,
   viewCount: true,

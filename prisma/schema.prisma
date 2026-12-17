@@ -129,6 +129,11 @@ model Production {
   thumbnailUrl    String?
   mediaUrl        String?
   storageKey      String?
+  // Source/origin of the media. Backward compatible default for existing rows.
+  // Values: upload | vercel_blob | cloudflare_r2 | youtube_embed | direct_url
+  sourceType      String           @default("upload")
+  sourceUrl       String?          // original external URL (YouTube/direct URL imports)
+  externalId      String?          // provider-specific id (e.g. YouTube video ID)
   artist          String?
   captionsUrl     String?
   duration        Int?
@@ -162,6 +167,7 @@ model Production {
   @@index([category])
   @@index([featured, sortOrder])
   @@index([inMusicLibrary])
+  @@index([sourceType])
 }
 
 model ProductionPart {

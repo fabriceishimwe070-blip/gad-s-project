@@ -20,6 +20,7 @@ import {
   type UserPublic,
   uploadFile,
   isAbortError,
+  type StorageTarget,
   type UploadKind,
   type UploadProgressInfo,
 } from "@/lib/client";
@@ -221,13 +222,15 @@ function UploadButton({
   onUploaded,
   onBusy,
   small,
+  storage,
 }: {
   label: string;
   accept: string;
   kind: UploadKind;
-  onUploaded: (result: { url: string; key: string }) => void;
+  onUploaded: (result: { url: string; key: string; provider?: string }) => void;
   onBusy?: (busy: boolean) => void;
   small?: boolean;
+  storage?: StorageTarget;
 }) {
   const { config, toast } = useApp();
   const [busy, setBusy] = useState(false);
@@ -245,7 +248,7 @@ function UploadButton({
     setStats(null);
     onBusy?.(true);
     try {
-      const result = await uploadFile(file, kind, config.storage, setStats, { signal: controller.signal });
+      const result = await uploadFile(file, kind, storage || config.storage, setStats, { signal: controller.signal });
       onUploaded(result);
       toast("File uploaded.", "success");
     } catch (caught) {
@@ -739,6 +742,10 @@ type UploadForm = {
   mediaUrl: string;
   mediaKey: string;
   thumbnailUrl: string;
+  // New source fields (backward compatible defaults)
+  sourceType: "upload" | "vercel_blob" | "cloudflare_r2" | "youtube_embed" | "direct_url";
+  sourceUrl: string;
+  externalId: string;
   downloadAllowed: boolean;
   featured: boolean;
   inMusicLibrary: boolean;
@@ -762,6 +769,9 @@ const EMPTY_FORM: UploadForm = {
   mediaUrl: "",
   mediaKey: "",
   thumbnailUrl: "",
+  sourceType: "upload",
+  sourceUrl: "",
+  externalId: "",
   downloadAllowed: false,
   featured: false,
   inMusicLibrary: false,
@@ -793,13 +803,23 @@ function UploadFormPage() {
   const [uploadMessage, setUploadMessage] = useState("");
   const [thumbBusy, setThumbBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState("");
+  const [sourceMode, setSourceMode] = useState<"upload" | "url">("upload");
+  const [storageProvider, setStorageProvider] = useState<"auto" | "vercel_blob" | "cloudflare_r2">("auto");
+  const [videoUrlInput, setVideoUrlInput] = useState("");
+  const [urlResolving, setUrlResolving] = useState(false);
+  const [resolvedUrlKind, setResolvedUrlKind] = useState<"youtube" | "direct" | "">("");
   const previewRef = useRef("");
   const controllerRef = useRef<AbortController | null>(null);
   const uploadSeq = useRef(0);
 
   const update = (patch: Partial<UploadForm>) => setForm((current) => ({ ...current, ...patch }));
   const isAudio = form.type === "AUDIO";
+  const isYouTube = form.sourceType === "youtube_embed";
+  const isUrlImport = sourceMode === "url";
   const media = MEDIA_HINT[form.type] || { label: "Media file", accept: "video/*,image/*", kind: "video" as const };
+  const r2Available = Boolean(config.r2Enabled);
+  const blobAvailable = Boolean(config.storageProviders?.vercelBlob);
+  const effectiveStorage: StorageTarget = storageProvider === "cloudflare_r2" ? "r2" : storageProvider === "vercel_blob" ? "blob" : config.storage;
 
   useEffect(() => () => {
     if (previewRef.current) URL.revokeObjectURL(previewRef.current);
@@ -812,7 +832,7 @@ function UploadFormPage() {
       try {
         const poster = form.type === "IMAGE" ? await imagePosterFile(file) : await videoPosterFile(file);
         if (!poster || seq !== uploadSeq.current || signal.aborted) return;
-        const result = await uploadFile(poster, "image", config.storage, undefined, { signal });
+        const result = await uploadFile(poster, "image", effectiveStorage, undefined, { signal });
         if (seq !== uploadSeq.current || signal.aborted) return;
         setForm((current) => current.thumbnailUrl ? current : { ...current, thumbnailUrl: result.url });
       } catch {
@@ -832,7 +852,7 @@ function UploadFormPage() {
     setUploading(true);
     setStats(null);
     setFileName(file.name);
-    update({ mediaUrl: "", mediaKey: "", thumbnailUrl: "", duration: "" });
+    update({ mediaUrl: "", mediaKey: "", thumbnailUrl: "", duration: "", sourceType: "upload", sourceUrl: "", externalId: "" });
 
     if (previewRef.current) URL.revokeObjectURL(previewRef.current);
     const preview = URL.createObjectURL(file);
@@ -847,7 +867,7 @@ function UploadFormPage() {
     prepareThumbnail(file, seq, controller.signal);
 
     try {
-      const pending = uploadFile(file, media.kind, config.storage, setStats, {
+      const pending = uploadFile(file, media.kind, effectiveStorage, setStats, {
         signal: controller.signal,
         onResume: (done, total) => {
           if (done > 0) setUploadMessage(`Resumed ${done} of ${total} parts.`);
@@ -856,21 +876,67 @@ function UploadFormPage() {
       const duration = await probeDuration(file);
       const result = await pending;
       if (seq !== uploadSeq.current) return;
-      update({ mediaUrl: result.url, mediaKey: result.key, duration: duration ? String(duration) : form.duration });
-      setUploadMessage(`Uploaded ${fmtBytes(file.size)}.`);
+      const inferredSourceType = effectiveStorage === "r2" ? "cloudflare_r2" : effectiveStorage === "blob" ? "vercel_blob" : "upload";
+      update({ mediaUrl: result.url, mediaKey: result.key, duration: duration ? String(duration) : form.duration, sourceType: inferredSourceType, sourceUrl: "", externalId: "" });
+      setUploadMessage(`Uploaded ${fmtBytes(file.size)} to ${inferredSourceType === "cloudflare_r2" ? "Cloudflare R2" : inferredSourceType === "vercel_blob" ? "Vercel Blob" : "local storage"}.`);
       toast("Media uploaded.", "success");
     } catch (caught) {
       if (isAbortError(caught)) {
         setUploadMessage("Upload cancelled.");
       } else {
-        setError(caught instanceof Error ? caught.message : "Upload failed.");
+        const msg = caught instanceof Error ? caught.message : "Upload failed.";
+        setError(msg);
         setFileName("");
+        toast(msg, "error");
       }
     } finally {
       if (seq === uploadSeq.current) {
         setUploading(false);
         controllerRef.current = null;
       }
+    }
+  };
+
+  const resolveVideoUrl = async () => {
+    const url = videoUrlInput.trim();
+    if (!url) { setError("Paste a video URL first."); return; }
+    setUrlResolving(true);
+    setError("");
+    try {
+      const data = await api<{ resolved: { kind: "youtube" | "direct"; videoId?: string; embedUrl?: string; thumbnailUrl?: string; sourceUrl: string; mediaUrl?: string } }>("/api/video-url/resolve", {
+        method: "POST",
+        body: JSON.stringify({ url }),
+      });
+      const r = data.resolved;
+      if (r.kind === "youtube") {
+        setResolvedUrlKind("youtube");
+        update({
+          sourceType: "youtube_embed",
+          sourceUrl: r.sourceUrl,
+          externalId: r.videoId || "",
+          mediaUrl: r.embedUrl || "",
+          thumbnailUrl: r.thumbnailUrl || form.thumbnailUrl,
+          downloadAllowed: false,
+        });
+        setUploadMessage("YouTube video validated. It will be embedded on your site (not downloaded).");
+        toast("YouTube URL validated.", "success");
+      } else {
+        setResolvedUrlKind("direct");
+        update({
+          sourceType: "direct_url",
+          sourceUrl: r.sourceUrl,
+          externalId: "",
+          mediaUrl: r.mediaUrl || url,
+        });
+        setUploadMessage("Direct video URL validated.");
+        toast("Video URL validated.", "success");
+      }
+    } catch (caught) {
+      const msg = caught instanceof Error ? caught.message : "Could not validate this video URL.";
+      setError(msg);
+      toast(msg, "error");
+    } finally {
+      setUrlResolving(false);
     }
   };
 
@@ -883,7 +949,8 @@ function UploadFormPage() {
   const save = async (status: PublishStatus) => {
     setError("");
     if (form.title.trim().length < 2) return setError("Give the production a title of at least 2 characters.");
-    if (!form.mediaUrl) return setError(isAudio ? "Upload the audio file first." : form.type === "IMAGE" ? "Upload the photograph first." : "Upload the media file first.");
+    if (form.sourceType === "youtube_embed" && !form.externalId) return setError("Validate a YouTube URL first.");
+    if (!form.mediaUrl && form.sourceType !== "youtube_embed") return setError(isAudio ? "Upload the audio file first." : form.type === "IMAGE" ? "Upload the photograph first." : sourceMode === "url" ? "Validate a video URL first." : "Upload the media file first.");
     if (status === "SCHEDULED" && !form.scheduledAt) return setError("Choose the date and time for the scheduled release.");
     setBusy(true);
     try {
@@ -948,38 +1015,98 @@ function UploadFormPage() {
               ))}
             </div>
 
-            <label className={cx("dropzone", form.mediaUrl && "has-file", uploading && "uploading")}>
-              <input type="file" accept={media.accept} onChange={chooseMedia} disabled={uploading} hidden />
-              <Icon name={uploading ? "upload" : form.mediaUrl ? "check" : "upload"} size={28} />
-              <strong>
-                {uploading
-                  ? `${percentile(stats)}% · ${stats ? fmtBytes(stats.bytesPerSecond) + "/s" : "starting"}`
-                  : form.mediaUrl ? "Media ready" : `Choose ${media.label}`}
-              </strong>
-              <span>{form.mediaUrl ? fileName || form.mediaUrl : fileName}</span>
-            </label>
-
-            {uploading && (
-              <div className="upload-progress">
-                <div className="upload-meter"><span style={{ width: `${percentile(stats)}%` }} /></div>
-                <div className="upload-progress-meta">
-                  <strong>{percentile(stats)}%</strong>
-                  <span>{stats ? `${fmtBytes(stats.loaded)} / ${fmtBytes(stats.total)}` : "0 B"}</span>
-                  <span>{stats && stats.bytesPerSecond > 0 ? `${fmtBytes(stats.bytesPerSecond)}/s` : "—"}</span>
-                  <span>{stats?.etaSeconds ? `${fmtEta(stats.etaSeconds)} left` : "—"}</span>
-                  <button type="button" className="btn small danger" onClick={cancelUpload}>Cancel</button>
-                </div>
+                        {form.type !== "IMAGE" && (
+              <div className="source-mode-switch">
+                <button type="button" className={cx("type-chip", sourceMode === "upload" && "active")} onClick={() => setSourceMode("upload")} disabled={uploading}>
+                  <Icon name="upload" size={15} /> Upload from computer
+                </button>
+                <button type="button" className={cx("type-chip", sourceMode === "url" && "active")} onClick={() => setSourceMode("url")} disabled={uploading}>
+                  <Icon name="play" size={15} /> Import from YouTube / Video URL
+                </button>
               </div>
             )}
-            {!uploading && uploadMessage && <p className="muted small upload-note">{uploadMessage}</p>}
-            {thumbBusy && <p className="muted small upload-note">Preparing display thumbnail…</p>}
 
-            {form.type !== "IMAGE" && (
+            {(sourceMode === "upload" || form.type === "IMAGE") ? (
+              <>
+                <div className="field" style={{ marginBottom: 10 }}>
+                  <span>Storage provider</span>
+                  <select value={storageProvider} onChange={(e) => setStorageProvider(e.target.value as "auto" | "vercel_blob" | "cloudflare_r2")} disabled={uploading}>
+                    <option value="auto">Auto (recommended)</option>
+                    <option value="cloudflare_r2" disabled={!r2Available}>Cloudflare R2 {r2Available ? "" : "(not configured)"}</option>
+                    <option value="vercel_blob" disabled={!blobAvailable}>Vercel Blob {blobAvailable ? "" : "(not configured)"}</option>
+                  </select>
+                  <small className="muted">Auto uses the server default. Cloudflare R2 is recommended for large videos. Existing Vercel Blob media is preserved.</small>
+                </div>
+
+                <label className={cx("dropzone", form.mediaUrl && !isUrlImport && "has-file", uploading && "uploading")}>
+                  <input type="file" accept={media.accept} onChange={chooseMedia} disabled={uploading} hidden />
+                  <Icon name={uploading ? "upload" : (form.mediaUrl && !isUrlImport) ? "check" : "upload"} size={28} />
+                  <strong>
+                    {uploading
+                      ? `${percentile(stats)}% • ${stats ? fmtBytes(stats.bytesPerSecond) + "/s" : "starting"}`
+                      : (form.mediaUrl && !isUrlImport) ? "Media ready" : `Choose ${media.label}`}
+                  </strong>
+                  <span>{(form.mediaUrl && !isUrlImport) ? (fileName || form.mediaUrl) : (fileName || (storageProvider === "cloudflare_r2" ? "Uploads to Cloudflare R2" : storageProvider === "vercel_blob" ? "Uploads to Vercel Blob" : "Uploads to configured storage"))}</span>
+                </label>
+
+                {uploading && (
+                  <div className="upload-progress">
+                    <div className="upload-meter"><span style={{ width: `${percentile(stats)}%` }} /></div>
+                    <div className="upload-progress-meta">
+                      <strong>{percentile(stats)}%</strong>
+                      <span>{stats ? `${fmtBytes(stats.loaded)} / ${fmtBytes(stats.total)}` : "0 B"}</span>
+                      <span>{stats && stats.bytesPerSecond > 0 ? `${fmtBytes(stats.bytesPerSecond)}/s` : "—"}</span>
+                      <span>{stats?.etaSeconds ? `${fmtEta(stats.etaSeconds)} left` : "—"}</span>
+                      <button type="button" className="btn small danger" onClick={cancelUpload}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="url-import-box">
+                <Field
+                  label="YouTube or direct video URL"
+                  value={videoUrlInput}
+                  onChange={setVideoUrlInput}
+                  placeholder="https://www.youtube.com/watch?v=... or https://example.com/video.mp4"
+                  hint="Supported: YouTube watch/youtu.be/Shorts links and direct .mp4/.webm URLs. YouTube videos are embedded (not downloaded)."
+                />
+                <div className="button-row" style={{ marginTop: 8 }}>
+                  <button type="button" className="btn btn-primary" onClick={() => void resolveVideoUrl()} disabled={urlResolving || !videoUrlInput.trim()}>
+                    {urlResolving ? "Validating..." : "Validate & use URL"}
+                  </button>
+                  {form.sourceType === "youtube_embed" && <span className="pill ok">YouTube embed ready</span>}
+                  {form.sourceType === "direct_url" && <span className="pill ok">Direct URL ready</span>}
+                </div>
+                {isYouTube && form.externalId && (
+                  <div className="youtube-preview" style={{ marginTop: 12 }}>
+                    <div className="embed-frame" style={{ position: "relative", paddingTop: "56.25%", borderRadius: 12, overflow: "hidden", background: "#000" }}>
+                      <iframe
+                        src={`https://www.youtube.com/embed/${encodeURIComponent(form.externalId)}`}
+                        title="YouTube preview"
+                        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        allowFullScreen
+                      />
+                    </div>
+                    <p className="muted small" style={{ marginTop: 8 }}>This YouTube video will be displayed using the official YouTube player. No video file is downloaded to your storage.</p>
+                  </div>
+                )}
+                {form.sourceType === "direct_url" && form.mediaUrl && (
+                  <p className="muted small" style={{ marginTop: 8 }}>Direct video URL accepted: <code style={{ wordBreak: "break-all" }}>{form.mediaUrl}</code></p>
+                )}
+              </div>
+            )}
+
+            {!uploading && uploadMessage && <p className="muted small upload-note">{uploadMessage}</p>}
+            {thumbBusy && <p className="muted small upload-note">Preparing display thumbnail...</p>}
+
+{form.type !== "IMAGE" && (
               <div className="form-grid two">
                 <div className="field">
                   <span>Thumbnail</span>
                   <div className="button-row">
-                    <UploadButton label={form.thumbnailUrl ? "Replace thumbnail" : "Upload thumbnail"} accept="image/*" kind="image" small onUploaded={(result) => update({ thumbnailUrl: result.url })} />
+                    <UploadButton label={form.thumbnailUrl ? "Replace thumbnail" : "Upload thumbnail"} accept="image/*" kind="image" small storage={effectiveStorage} onUploaded={(result) => update({ thumbnailUrl: result.url })} />
                     {form.thumbnailUrl && <button type="button" className="btn small danger" onClick={() => update({ thumbnailUrl: "" })}>Remove</button>}
                   </div>
                   {form.thumbnailUrl && <img className="editor-preview-image" src={form.thumbnailUrl} alt="" />}
@@ -1049,6 +1176,7 @@ function UploadFormPage() {
                     accept="video/*"
                     kind="video"
                     small
+                    storage={effectiveStorage}
                     onUploaded={async (result) => {
                       update({ parts: form.parts.map((item, itemIndex) => itemIndex === index ? { ...item, mediaUrl: result.url } : item) });
                     }}
@@ -1138,6 +1266,9 @@ type EditDraft = {
   docLength: "SHORT" | "LONG";
   mediaUrl: string;
   thumbnailUrl: string;
+  sourceType: string;
+  sourceUrl: string;
+  externalId: string;
   downloadAllowed: boolean;
   featured: boolean;
   inMusicLibrary: boolean;
@@ -1162,6 +1293,9 @@ function draftFrom(production: AdminProduction): EditDraft {
     docLength: production.docLength === "SHORT" ? "SHORT" : "LONG",
     mediaUrl: production.mediaUrl || "",
     thumbnailUrl: production.thumbnailUrl || "",
+    sourceType: (production as any).sourceType || "upload",
+    sourceUrl: (production as any).sourceUrl || "",
+    externalId: (production as any).externalId || "",
     downloadAllowed: production.downloadAllowed,
     featured: production.featured,
     inMusicLibrary: production.inMusicLibrary,
@@ -1192,6 +1326,10 @@ function ContentManagerInner() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<EditDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [storageProvider, setStorageProvider] = useState<"auto" | "vercel_blob" | "cloudflare_r2">("auto");
+  const r2Available = Boolean(config.r2Enabled);
+  const blobAvailable = Boolean(config.storageProviders?.vercelBlob);
+  const effectiveStorage: StorageTarget = storageProvider === "cloudflare_r2" ? "r2" : storageProvider === "vercel_blob" ? "blob" : config.storage;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1234,6 +1372,7 @@ function ContentManagerInner() {
     const next = { ...draft, ...override };
     if (next.title.trim().length < 2) return toast("A title is required.", "error");
     if (next.status === "SCHEDULED" && !next.scheduledAt) return toast("Choose the scheduled release time.", "error");
+    if (next.sourceType === "youtube_embed" && !next.externalId.trim()) return toast("YouTube source needs a video ID.", "error");
     setBusy(true);
     try {
       const result = await api<{ production: AdminProduction }>("/api/productions", {
@@ -1242,6 +1381,9 @@ function ContentManagerInner() {
           ...next,
           duration: next.duration ? Number(next.duration) : null,
           scheduledAt: next.scheduledAt ? fromLocalInput(next.scheduledAt) : null,
+          sourceUrl: next.sourceUrl || null,
+          externalId: next.externalId || null,
+          downloadAllowed: next.sourceType === "youtube_embed" ? false : next.downloadAllowed,
           parts: next.parts.map((part) => ({ ...part, duration: part.duration ? Number(part.duration) : null })),
           chapters: next.chapters.map((chapter) => ({ title: chapter.title, startSeconds: clockToSeconds(chapter.start) })),
         }),
@@ -1410,8 +1552,44 @@ function ContentManagerInner() {
                 </section>
 
                 <section className="panel">
-                  <div className="panel-head"><h2>Media</h2></div>
+                  <div className="panel-head"><h2>Media</h2><span className="pill">{draft.sourceType === "cloudflare_r2" ? "Cloudflare R2" : draft.sourceType === "youtube_embed" ? "YouTube embed" : draft.sourceType === "direct_url" ? "External URL" : draft.sourceType === "vercel_blob" ? "Vercel Blob" : "Upload"}</span></div>
                   <div className="form-grid two">
+                    <label className="field">
+                      <span>Source type</span>
+                      <select value={draft.sourceType} onChange={(e) => patch({ sourceType: e.target.value, downloadAllowed: e.target.value === "youtube_embed" ? false : draft.downloadAllowed })}>
+                        <option value="upload">Upload (local/server)</option>
+                        <option value="vercel_blob">Vercel Blob</option>
+                        <option value="cloudflare_r2">Cloudflare R2</option>
+                        <option value="youtube_embed">YouTube embed</option>
+                        <option value="direct_url">Direct video URL</option>
+                      </select>
+                    </label>
+                    <Field label="External/source URL" value={draft.sourceUrl} onChange={(v) => patch({ sourceUrl: v })} placeholder="https://youtube.com/watch?v=... or direct .mp4 URL" />
+                  </div>
+                  {draft.sourceType === "youtube_embed" && (
+                    <div className="form-grid two" style={{ marginTop: 10 }}>
+                      <Field label="YouTube video ID" value={draft.externalId} onChange={(v) => patch({ externalId: v.trim() })} placeholder="e.g. dQw4w9WgXcQ" />
+                      <div className="field">
+                        <span>Preview</span>
+                        {draft.externalId ? (
+                          <div style={{ position: "relative", paddingTop: "56.25%", borderRadius: 10, overflow: "hidden", background: "#000" }}>
+                            <iframe src={`https://www.youtube.com/embed/${encodeURIComponent(draft.externalId)}`} title="YouTube preview" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />
+                          </div>
+                        ) : <small className="muted">Enter a YouTube video ID to preview.</small>}
+                      </div>
+                    </div>
+                  )}
+                  {draft.sourceType === "youtube_embed" && <p className="muted small" style={{ marginTop: 8 }}>YouTube videos are embedded using the official player and are never downloaded to your storage. Downloads are disabled for YouTube embeds.</p>}
+                  <label className="field" style={{ marginTop: 10 }}>
+                    <span>Upload provider for replacements</span>
+                    <select value={storageProvider} onChange={(event) => setStorageProvider(event.target.value as "auto" | "vercel_blob" | "cloudflare_r2")}>
+                      <option value="auto">Auto (recommended)</option>
+                      <option value="cloudflare_r2" disabled={!r2Available}>Cloudflare R2 {r2Available ? "" : "(not configured)"}</option>
+                      <option value="vercel_blob" disabled={!blobAvailable}>Vercel Blob {blobAvailable ? "" : "(not configured)"}</option>
+                    </select>
+                    <small className="muted">Only new replacements use this provider. Existing media and URLs are never migrated.</small>
+                  </label>
+                  <div className="form-grid two" style={{ marginTop: 10 }}>
                     <div className="field">
                       <span>Main file</span>
                       <div className="button-row">
@@ -1420,8 +1598,10 @@ function ContentManagerInner() {
                           accept={draft.type === "IMAGE" ? "image/*" : draft.type === "AUDIO" ? "audio/*" : "video/*"}
                           kind={draft.type === "IMAGE" ? "image" : draft.type === "AUDIO" ? "audio" : "video"}
                           small
+                          storage={effectiveStorage}
                           onUploaded={async (result) => {
-                            patch({ mediaUrl: result.url });
+                            const nextSourceType = result.provider === "cloudflare_r2" ? "cloudflare_r2" : result.provider === "vercel_blob" ? "vercel_blob" : "upload";
+                            patch({ mediaUrl: result.url, sourceType: nextSourceType, sourceUrl: "", externalId: "" });
                             toast("New file uploaded. Save changes to apply it.", "success");
                           }}
                         />
@@ -1431,7 +1611,7 @@ function ContentManagerInner() {
                     <div className="field">
                       <span>Thumbnail</span>
                       <div className="button-row">
-                        <UploadButton label="Upload thumbnail" accept="image/*" kind="image" small onUploaded={(result) => patch({ thumbnailUrl: result.url })} />
+                        <UploadButton label="Upload thumbnail" accept="image/*" kind="image" small storage={effectiveStorage} onUploaded={(result) => patch({ thumbnailUrl: result.url })} />
                         {draft.thumbnailUrl && <button type="button" className="btn small danger" onClick={() => patch({ thumbnailUrl: "" })}>Remove</button>}
                       </div>
                       {draft.thumbnailUrl && <img className="editor-preview-image" src={draft.thumbnailUrl} alt="" />}
@@ -1457,7 +1637,7 @@ function ContentManagerInner() {
                       </div>
                       <Area label="Description" rows={2} value={part.description} onChange={(value) => setPart(index, { description: value })} />
                       <div className="button-row">
-                        <UploadButton label="Replace part video" accept="video/*" kind="video" small onUploaded={(result) => setPart(index, { mediaUrl: result.url })} />
+                        <UploadButton label="Replace part video" accept="video/*" kind="video" small storage={effectiveStorage} onUploaded={(result) => setPart(index, { mediaUrl: result.url })} />
                         {part.mediaUrl && <a className="link-btn" href={part.mediaUrl} target="_blank" rel="noreferrer">Open file</a>}
                       </div>
                     </div>
@@ -1879,6 +2059,7 @@ export function SettingsPage() {
 
 function SettingsInner() {
   const { user, theme, setTheme, applyPreview, refresh, config, toast } = useApp();
+  const themeStorage: StorageTarget = config.storage === "blob" ? "blob" : config.r2Enabled ? "r2" : "local";
   const router = useRouter();
   const [draft, setDraft] = useState<ThemeConfig>(theme);
   const [site, setSite] = useState(config.site);
@@ -1954,7 +2135,7 @@ function SettingsInner() {
     if (!file) return;
     setUploadingMarquee(true);
     try {
-      const result = await uploadFile(file, "image", config.storage);
+      const result = await uploadFile(file, "image", themeStorage);
       update({ marqueeImage: result.url });
       toast("Image uploaded. Save the marquee to publish it.", "success");
     } catch (caught) {

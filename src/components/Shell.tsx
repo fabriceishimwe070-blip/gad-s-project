@@ -16,6 +16,8 @@ import {
 
 export type SiteConfig = {
   storage: "blob" | "local";
+  r2Enabled?: boolean;
+  storageProviders?: { vercelBlob?: boolean; cloudflareR2?: boolean; local?: boolean };
   streamingConfigured: boolean;
   livekitMissing: string[];
   maxUploadMb: number;
@@ -201,6 +203,8 @@ export function useApp(): AppValue {
 
 const DEFAULT_CONFIG: SiteConfig = {
   storage: "local",
+  r2Enabled: false,
+  storageProviders: { vercelBlob: false, cloudflareR2: false, local: true },
   streamingConfigured: false,
   livekitMissing: [],
   maxUploadMb: 51200,

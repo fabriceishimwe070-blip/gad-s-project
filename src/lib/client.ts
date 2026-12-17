@@ -144,6 +144,8 @@ export type ThemeConfig = {
   portfolioAnimVideos: boolean;
 };
 
+export type MediaSourceType = "upload" | "vercel_blob" | "cloudflare_r2" | "youtube_embed" | "direct_url";
+
 export type Production = {
   id: string;
   slug: string;
@@ -153,6 +155,10 @@ export type Production = {
   category: string;
   thumbnailUrl: string | null;
   mediaUrl: string | null;
+  storageKey?: string | null;
+  sourceType?: MediaSourceType | string | null;
+  sourceUrl?: string | null;
+  externalId?: string | null;
   artist: string | null;
   captionsUrl: string | null;
   duration: number | null;
@@ -177,6 +183,9 @@ export type OwnerProduction = Production & {
   collectionOrder: number;
   createdAt: string;
   updatedAt: string;
+  sourceType?: MediaSourceType | string | null;
+  sourceUrl?: string | null;
+  externalId?: string | null;
   parts?: Part[];
   chapters?: Chapter[];
 };
@@ -391,6 +400,9 @@ export function watchUrl(item: { id: string }): string {
 }
 
 export type UploadKind = "video" | "image" | "audio" | "document";
+export type StorageProviderChoice = "auto" | "vercel_blob" | "cloudflare_r2" | "local";
+/** Where the browser actually sends the bytes. */
+export type StorageTarget = "blob" | "local" | "r2";
 export type UploadProgressInfo = {
   percent: number;
   loaded: number;
@@ -607,13 +619,135 @@ async function receivedChunks(uploadId: string, totalChunks: number, signal?: Ab
  * than one chunk are sent as parallel, retryable, resumable pieces so a long
  * video never depends on one fragile request.
  */
+export async function uploadFileToR2(
+  file: File,
+  kind: UploadKind,
+  onProgress?: UploadProgress,
+  options: UploadOptions = {}
+): Promise<{ url: string; key: string; provider: "cloudflare_r2" }> {
+  const cacheKey = `r2|${kind}|${file.name}|${file.size}|${file.lastModified}|${file.type}`;
+  const cached = uploadCache.get(cacheKey);
+  if (cached) {
+    if (options.signal?.aborted) throw abortError();
+    const result = await cached;
+    onProgress?.({ percent: 100, loaded: file.size, total: file.size, bytesPerSecond: 0, etaSeconds: 0 });
+    return { ...result, provider: "cloudflare_r2" };
+  }
+
+  const task = (async () => {
+    const meter = progressMeter(file.size, onProgress);
+    let multipart: { key: string; uploadId: string } | null = null;
+    try {
+      // Small files: single presigned PUT
+      const SIMPLE_LIMIT = 8 * 1024 * 1024; // 8MB
+      if (file.size <= SIMPLE_LIMIT) {
+        const presign = await api<{ url: string; key: string; publicUrl: string }>("/api/r2/presign", {
+          method: "POST",
+          body: JSON.stringify({ name: file.name, type: file.type || "application/octet-stream", kind, size: file.size }),
+        });
+        await withRetry(async () => {
+          const res = await xhrUpload(presign.url, file, { "Content-Type": file.type || "application/octet-stream" }, (loaded) => meter.update(loaded), options.signal);
+          if (res.status < 200 || res.status >= 300) throw new Error(`R2 upload failed (${res.status}).`);
+        }, { signal: options.signal });
+        meter.done();
+        return { url: presign.publicUrl, key: presign.key };
+      }
+
+      // Large files: multipart upload via presigned part URLs
+      const created = await api<{ uploadId: string; key: string }>("/api/r2/multipart/create", {
+        method: "POST",
+        body: JSON.stringify({ name: file.name, type: file.type || "application/octet-stream", kind, size: file.size }),
+      });
+      multipart = { key: created.key, uploadId: created.uploadId };
+      const MIN_PART = 10 * 1024 * 1024; // 10MB (S3 minimum is 5MB except last)
+      // Keep within the 10,000-part provider limit even for very large files.
+      const PART_SIZE = Math.max(MIN_PART, Math.ceil(file.size / 10000 / MIN_PART) * MIN_PART);
+      const totalParts = Math.ceil(file.size / PART_SIZE);
+      const partEtags: Array<{ ETag: string; PartNumber: number }> = [];
+      const loadedByPart = new Map<number, number>();
+      let loadedTotal = 0;
+
+      const uploadPart = async (partNumber: number) => {
+        const start = (partNumber - 1) * PART_SIZE;
+        const end = Math.min(file.size, start + PART_SIZE);
+        const blob = file.slice(start, end);
+        const signed = await api<{ url: string }>("/api/r2/multipart/sign", {
+          method: "POST",
+          body: JSON.stringify({ key: created.key, uploadId: created.uploadId, partNumber }),
+        });
+        await withRetry(async () => {
+          const res = await new Promise<{ status: number; etag: string }>((resolve, reject) => {
+            if (options.signal?.aborted) { reject(abortError()); return; }
+            const xhr = new XMLHttpRequest();
+            xhr.open("PUT", signed.url);
+            const onAbort = () => xhr.abort();
+            options.signal?.addEventListener("abort", onAbort, { once: true });
+            const cleanup = () => options.signal?.removeEventListener("abort", onAbort);
+            xhr.upload.onprogress = (e) => {
+              if (e.lengthComputable) {
+                loadedByPart.set(partNumber, Math.min(e.loaded, blob.size));
+                meter.update([...loadedByPart.values()].reduce((s,v)=>s+v,0));
+              }
+            };
+            xhr.onload = () => { cleanup(); const etag = (xhr.getResponseHeader("ETag") || xhr.getResponseHeader("etag") || "").replace(/"/g, ""); resolve({ status: xhr.status, etag }); };
+            xhr.onerror = () => { cleanup(); reject(new Error("Network error during R2 upload.")); };
+            xhr.onabort = () => { cleanup(); reject(abortError()); };
+            xhr.send(blob);
+          });
+          if (res.status < 200 || res.status >= 300) throw new Error(`R2 part upload failed (${res.status}).`);
+          if (!res.etag) throw new Error("R2 did not return a part ETag. Ensure the R2 bucket CORS exposes ETag.");
+          partEtags.push({ ETag: res.etag, PartNumber: partNumber });
+          loadedByPart.set(partNumber, blob.size);
+          meter.update([...loadedByPart.values()].reduce((s,v)=>s+v,0));
+        }, { signal: options.signal, retries: UPLOAD_RETRIES });
+      };
+
+      const CONCURRENCY = 3;
+      let cursor = 1;
+      const worker = async () => { while (cursor <= totalParts) { const n = cursor++; await uploadPart(n); } };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, totalParts) }, () => worker()));
+
+      const completed = await api<{ url: string; key: string }>("/api/r2/multipart/complete", {
+        method: "POST",
+        body: JSON.stringify({ key: created.key, uploadId: created.uploadId, parts: partEtags }),
+      });
+      multipart = null;
+      meter.done();
+      return { url: completed.url, key: completed.key };
+    } catch (error) {
+      meter.stop();
+      if (multipart) {
+        // Best effort: release reserved parts so a failed/cancelled large upload
+        // does not leave an incomplete multipart upload in the bucket.
+        void api("/api/r2/multipart/abort", {
+          method: "POST",
+          body: JSON.stringify(multipart),
+        }).catch(() => undefined);
+      }
+      throw error;
+    }
+  })();
+
+  uploadCache.set(cacheKey, task);
+  try {
+    return { ...(await task), provider: "cloudflare_r2" };
+  } catch (error) {
+    uploadCache.delete(cacheKey);
+    throw error;
+  }
+}
+
 export async function uploadFile(
   file: File,
   kind: UploadKind,
-  storage: "blob" | "local",
+  storage: StorageTarget,
   onProgress?: UploadProgress,
   options: UploadOptions = {}
-): Promise<{ url: string; key: string }> {
+): Promise<{ url: string; key: string; provider?: "vercel_blob" | "cloudflare_r2" | "local" }> {
+  if (storage === "r2") {
+    const result = await uploadFileToR2(file, kind, onProgress, options);
+    return { url: result.url, key: result.key, provider: "cloudflare_r2" };
+  }
   const cacheKey = `${storage}|${kind}|${file.name}|${file.size}|${file.lastModified}|${file.type}`;
   const cached = uploadCache.get(cacheKey);
   if (cached) {
@@ -638,7 +772,7 @@ async function performUpload(
   storage: "blob" | "local",
   onProgress?: UploadProgress,
   options: UploadOptions = {}
-): Promise<{ url: string; key: string }> {
+): Promise<{ url: string; key: string; provider: "vercel_blob" | "local" }> {
   const meter = progressMeter(file.size, onProgress);
   try {
     if (storage === "blob") {
@@ -658,7 +792,7 @@ async function performUpload(
         },
       });
       meter.done();
-      return { url: blob.url, key: blob.pathname };
+      return { url: blob.url, key: blob.pathname, provider: "vercel_blob" };
     }
 
     if (file.size <= LOCAL_CHUNK_BYTES) {
@@ -690,7 +824,7 @@ async function performUpload(
       })();
       if (!data?.url || !data?.key) throw new Error("Upload failed.");
       meter.done();
-      return { url: data.url, key: data.key };
+      return { url: data.url, key: data.key, provider: "local" };
     }
 
     const uploadId = uploadIdFor(file);
@@ -775,7 +909,7 @@ async function performUpload(
       throw new Error(data?.error || `The upload could not be finished (${complete.status}).`);
     }
     meter.done();
-    return { url: data.url, key: data.key };
+    return { url: data.url, key: data.key, provider: "local" };
   } catch (error) {
     meter.stop();
     throw error;
